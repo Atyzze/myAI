@@ -4983,6 +4983,65 @@ eq(normalizeClipboardText('trailing   \nspace'), 'trailing\nspace',
        'export: holding the JSON whole, with its checksum');
 }
 
+{
+    const { FULLSCREEN_WAVEFORM: WAVE, FULLSCREEN_TRANSCRIPT: TEXT, TILT_SETTLE_MS, fullscreenAfterTap, fullscreenAfterHidden,
+            phoneTurn, restingTilt, followTilt, viewTurn } = await import('../../src/js/fullscreen-core.js');
+
+    eq(fullscreenAfterTap(null, WAVE, false), WAVE, 'fullscreen: tapping the waveform shows it fullscreen');
+    eq(fullscreenAfterTap(null, TEXT, false), TEXT, 'fullscreen: ⛶ on the live panel shows the live transcript fullscreen');
+    eq(fullscreenAfterTap(WAVE, WAVE, true), null, 'fullscreen: a second tap on the waveform leaves fullscreen');
+    eq(fullscreenAfterTap(TEXT, TEXT, true), null, 'fullscreen: and a second tap on ⛶ leaves it too');
+    ok(fullscreenAfterTap(WAVE, WAVE, false) === null && fullscreenAfterTap(TEXT, TEXT, false) === null,
+       'fullscreen: the toggle asks what the page is actually showing, not only what the browser granted, so a request the browser ignored can still be undone');
+    eq(fullscreenAfterTap(null, WAVE, true), null,
+       'fullscreen: a browser left fullscreen with nothing of ours in it is left on the next tap, not covered over');
+    eq(fullscreenAfterTap(WAVE, TEXT, true), TEXT,
+       'fullscreen: ⛶ in the waveform\'s split view switches to the live transcript instead of leaving fullscreen');
+
+    ok([WAVE, TEXT, null].every(showing => fullscreenAfterHidden(showing, WAVE) === null),
+       'fullscreen: when the waveform is hidden (the recording stopped, capture failed or it was turned off), whatever is fullscreen is left too');
+    eq(fullscreenAfterHidden(TEXT, TEXT), null, 'fullscreen: hiding the live panel ends its fullscreen');
+    eq(fullscreenAfterHidden(WAVE, TEXT), WAVE,
+       'fullscreen: and closing the panel in the waveform\'s split view leaves the waveform fullscreen on its own');
+
+    eq(phoneTurn(90, 0), 0, 'tilt: a phone held upright needs no turn');
+    eq(phoneTurn(85, 70), 0, 'tilt: also when the sensor\'s side-to-side angle is meaningless, as it is upright');
+    eq(phoneTurn(0, -90), 90, 'tilt: held sideways with its left edge down, the view turns a quarter clockwise');
+    eq(phoneTurn(0, 90), -90, 'tilt: held sideways with its right edge down, a quarter anticlockwise');
+    eq(phoneTurn(4, -86), 90, 'tilt: as a real sensor reads a phone held sideways');
+    eq(phoneTurn(0, -50), 90, 'tilt: held sideways and leaning back to read it, still sideways');
+    eq(phoneTurn(-90, 0), 0, 'tilt: upside down is not sideways');
+    eq(phoneTurn(0, 0), null, 'tilt: a phone lying flat says nothing about how it is held');
+    eq(phoneTurn(0, -20), null, 'tilt: nor does one lying nearly flat with one edge a little lower');
+    eq(phoneTurn(45, -90), null, 'tilt: halfway between upright and sideways keeps whatever the view is now');
+    ok(phoneTurn(null, null) === null && phoneTurn(undefined, 10) === null && phoneTurn('x', 0) === null,
+       'tilt: a reading with no angles, as browsers without a sensor send, is no reading');
+
+    let tilt = restingTilt();
+    tilt = followTilt(tilt, 90, 1000);
+    eq(tilt.turn, 0, 'tilt: one sideways reading does not turn the view');
+    tilt = followTilt(tilt, 90, 1000 + TILT_SETTLE_MS - 1);
+    eq(tilt.turn, 0, 'tilt: nor do more of them before the phone has settled');
+    tilt = followTilt(tilt, 90, 1000 + TILT_SETTLE_MS);
+    eq(tilt.turn, 90, 'tilt: held sideways for a moment, the view turns');
+    tilt = followTilt(tilt, 0, 5000);
+    tilt = followTilt(tilt, null, 5100);
+    tilt = followTilt(tilt, 0, 5000 + TILT_SETTLE_MS + 50);
+    eq(tilt.turn, 90, 'tilt: a reading that says nothing starts the wait for upright again, so a wobble does not turn it back');
+    tilt = followTilt(tilt, 0, 5000 + 2 * TILT_SETTLE_MS + 100);
+    eq(tilt.turn, 0, 'tilt: held upright for a moment, it turns back');
+    tilt = followTilt(followTilt(tilt, -90, 9000), 90, 9000 + TILT_SETTLE_MS);
+    eq(tilt.turn, 0, 'tilt: turning from one side to the other starts the wait again');
+
+    eq(viewTurn(90, 0), 90, 'tilt: a screen that stays portrait is turned by the page');
+    eq(viewTurn(-90, 0), -90, 'tilt: either way');
+    eq(viewTurn(90, 90), 0, 'tilt: a screen the system has already turned is not turned a second time');
+    eq(viewTurn(-90, 270), 0, 'tilt: either way');
+    eq(viewTurn(0, 90), -90, 'tilt: a screen held in landscape while the phone is upright again is turned back to upright');
+    eq(viewTurn(90, 270), 0, 'tilt: a screen turned the opposite way is left alone rather than turned upside down');
+    eq(viewTurn(0, undefined), 0, 'tilt: no angle known means the screen is as the phone is');
+}
+
 console.log(`\n${'─'.repeat(60)}`);
 reported = true;
 if (failed === 0) {

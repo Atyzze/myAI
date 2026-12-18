@@ -804,14 +804,26 @@ function paintMeter() {
     }
 }
 
+export const LIVE_SCRIBE_HIDDEN_EVENT = 'myai-live-scribe-hidden';
+
 function showPanel(show) {
     document.body.classList.toggle('live-scribe-on', !!show);
     const nodes = panelElements();
     if (nodes.root) nodes.root.setAttribute('aria-hidden', show ? 'false' : 'true');
+    if (!show) document.dispatchEvent(new CustomEvent(LIVE_SCRIBE_HIDDEN_EVENT));
 }
 
 export function setVisualizerFullscreen(on) {
     document.body.classList.toggle('viz-fullscreen', !!on);
+}
+
+export function setLiveScribeFullscreen(on) {
+    document.body.classList.toggle('live-scribe-full', !!on);
+    const button = document.getElementById('live-scribe-fullscreen');
+    if (!button) return;
+    button.setAttribute('aria-pressed', on ? 'true' : 'false');
+    button.title = on ? 'Leave fullscreen' : 'Fullscreen; turns with the phone';
+    button.setAttribute('aria-label', on ? 'Leave fullscreen' : 'Show live transcription fullscreen');
 }
 
 export function isLiveScribeActive() { return state.active; }

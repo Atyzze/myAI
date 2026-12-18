@@ -830,7 +830,10 @@ try {
         live.replyStreamAppend(4242, 'streamed ');
         live.replyStreamAppend(4242, 'answer');
         live.liveLogText(4243, 0, 'transcribed chunk', 0, 60, false);
-        await new Promise(r => setTimeout(r, 300));
+        const replyText = () => window.__replyWin.document.getElementById('text').textContent;
+        for (let waited = 0; waited < 3000 && replyText() !== 'streamed answer'; waited += 50) {
+            await new Promise(r => setTimeout(r, 50));
+        }
         const midStream = {
             replyText:  window.__replyWin.document.getElementById('text').textContent,
             logText:    window.__logWin.document.getElementById('transcript').textContent,

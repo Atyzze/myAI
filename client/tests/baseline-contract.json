@@ -6,7 +6,7 @@
   "rules": {
     "strictSkipsAllowed": false,
     "allContractsRequireExecutableSuites": true,
-    "staticOnlyGuardCeiling": 101
+    "staticOnlyGuardCeiling": 100
   },
   "contracts": [
     {
@@ -238,6 +238,7 @@
       "id": "UI-TRUTH-001",
       "title": "What the interface shows is what is actually true: a control that appears to work does, and a view shows what is stored",
       "suites": [
+        "pure",
         "live-view-unit",
         "static-integrity",
         "browser-lifecycle"
@@ -816,12 +817,18 @@
     },
     {
       "id": "UI-ROTATION-001",
-      "title": "Only the maximised waveform turns with the phone, and rotation is never left switched on after it is closed",
+      "title": "The maximised waveform and the maximised live transcript turn with the phone, from its own tilt sensor, so held sideways either reads sideways even where the screen itself never turns; a screen the system has already turned is not turned twice; a moment's tilt or a phone lying flat turns nothing; and turning stops as soon as the view is closed",
       "suites": [
-        "static-integrity"
+        "pure",
+        "static-integrity",
+        "user-journeys"
       ],
       "mutationGuards": [
-        "MUT-ROTATION-LEFT-ON"
+        "MUT-ROTATION-LEFT-ON",
+        "MUT-TILT-TURNS-WRONG-WAY",
+        "MUT-TILT-NO-SETTLE",
+        "MUT-TILT-FLAT-TURNS",
+        "MUT-TILT-TURNS-TWICE"
       ]
     },
     {
@@ -1287,14 +1294,16 @@
     },
     {
       "id": "FULLSCREEN-ENDS-WITH-WAVEFORM-001",
-      "title": "When the waveform is hidden, because the recording stopped, capture failed or the waveform was turned off, its fullscreen view is left too, so the page is never left in fullscreen with its controls hidden and the list unscrollable",
+      "title": "When the waveform is hidden, because the recording stopped, capture failed or the waveform was turned off, the fullscreen view is left too, whether it shows the waveform or the live transcript, so the page is never left in fullscreen with its controls hidden and the list unscrollable",
       "suites": [
+        "pure",
         "static-integrity",
         "user-journeys"
       ],
       "mutationGuards": [
         "MUT-FULLSCREEN-OUTLIVES-WAVEFORM",
-        "MUT-FULLSCREEN-HIDDEN-IGNORED"
+        "MUT-FULLSCREEN-HIDDEN-IGNORED",
+        "MUT-FULLSCREEN-STAYS-AFTER-STOP"
       ]
     },
     {
@@ -2278,6 +2287,20 @@
         "MUT-EXPORT-BUTTON-MISSING",
         "MUT-EXPORT-COPIES-ON-FIRST-TAP",
         "MUT-EXPORT-NOT-WIRED"
+      ]
+    },
+    {
+      "id": "LIVE-FULLSCREEN-001",
+      "title": "The live transcription panel has a fullscreen button beside 📋: the transcript and its translation boxes fill the screen, the same button leaves again, a tap on it in the waveform's split view switches to the transcript, and hiding the panel, by ✕, 📝 or Stop, leaves its fullscreen view",
+      "suites": [
+        "pure",
+        "live-scribe-unit",
+        "user-journeys"
+      ],
+      "mutationGuards": [
+        "MUT-LIVE-FULLSCREEN-OUTLIVES-PANEL",
+        "MUT-FULLSCREEN-SWITCH-LEAVES",
+        "MUT-LIVE-PANEL-HIDDEN-SILENT"
       ]
     }
   ],

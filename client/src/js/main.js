@@ -9,8 +9,10 @@ import { AppState, startRecording, stopRecording, secureRecordingNow,
          recoverIncompleteRecordings, retryFinalizeRecording, downloadRecoverableAudio, setRenderList,
          setLiveTranscription, isLiveTranscriptionOn, followUpsRunning,
          onRecordingStateChange, addContextToRecording, describeLiveContext } from './recorder.js';
-import { setVisualizerFullscreen } from './live-scribe.js';
+import { setVisualizerFullscreen, setLiveScribeFullscreen, LIVE_SCRIBE_HIDDEN_EVENT } from './live-scribe.js';
 import { WAVEFORM_HIDDEN_EVENT } from './waveform-core.js';
+import { FULLSCREEN_WAVEFORM, FULLSCREEN_TRANSCRIPT, TILT_SETTLE_MS, fullscreenAfterTap, fullscreenAfterHidden,
+         phoneTurn, restingTilt, followTilt, viewTurn } from './fullscreen-core.js';
 import { setAutoRenderList }                   from './auto-pipeline.js';
 import { openSettings, closeSettings, exposeSettingsGlobals,
          setSettingsRenderList, applyCompactMode,
@@ -385,40 +387,106 @@ document.addEventListener('keydown', event => {
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 });
 
-function followDeviceOrientation(follow) {
-    const orientation = typeof screen !== 'undefined' && screen.orientation;
-    if (!orientation) return;
-    try {
-        if (follow) {
-            if (typeof orientation.unlock === 'function') orientation.unlock();
-        } else if (typeof orientation.lock === 'function') {
-            Promise.resolve(orientation.lock('portrait')).catch(() => {});
+// A fullscreen view is turned here, from the phone's own tilt sensor, rather than by asking the
+// system to rotate: an installed app keeps its manifest's portrait whatever the page unlocks, and a
+// phone with auto-rotate off never turns at all.
+function createPhoneTilt() {
+    const root = document.documentElement;
+    let following = false;
+    let tilt = restingTilt();
+    let phone = null;
+    let timer = null;
+
+    const screenAngle = () => {
+        const orientation = typeof screen !== 'undefined' && screen.orientation;
+        if (orientation && Number.isFinite(orientation.angle)) return orientation.angle;
+        return Number(window.orientation) || 0;
+    };
+    const paintTurn = () => {
+        const turn = following ? viewTurn(tilt.turn, screenAngle()) : 0;
+        if (turn) root.setAttribute('data-turn', String(turn));
+        else root.removeAttribute('data-turn');
+    };
+    const settle = () => {
+        clearTimeout(timer);
+        timer = null;
+        const before = tilt.turn;
+        tilt = followTilt(tilt, phone, Date.now());
+        if (tilt.pending !== null) {
+            timer = setTimeout(settle, Math.max(0, tilt.since + TILT_SETTLE_MS - Date.now()));
         }
-    } catch (_) {}
+        if (tilt.turn !== before) paintTurn();
+    };
+    const onReading = event => {
+        phone = phoneTurn(event.beta, event.gamma);
+        settle();
+    };
+    const orientation = typeof screen !== 'undefined' ? screen.orientation : null;
+
+    return {
+        askPermission() {
+            const sensor = typeof DeviceOrientationEvent !== 'undefined' ? DeviceOrientationEvent : null;
+            if (!sensor || typeof sensor.requestPermission !== 'function') return;
+            try {
+                Promise.resolve(sensor.requestPermission()).then(answer => {
+                    if (answer === 'granted' && following) window.addEventListener('deviceorientation', onReading);
+                }).catch(() => {});
+            } catch (_) {}
+        },
+        follow(on) {
+            if (on === following) return;
+            following = on;
+            if (on) {
+                window.addEventListener('deviceorientation', onReading);
+                window.addEventListener('resize', paintTurn);
+                orientation?.addEventListener?.('change', paintTurn);
+            } else {
+                window.removeEventListener('deviceorientation', onReading);
+                window.removeEventListener('resize', paintTurn);
+                orientation?.removeEventListener?.('change', paintTurn);
+                clearTimeout(timer);
+                timer = null;
+                tilt = restingTilt();
+                phone = null;
+            }
+            paintTurn();
+        }
+    };
+}
+
+function holdScreenAsItIs() {
+    const orientation = typeof screen !== 'undefined' && screen.orientation;
+    if (!orientation || typeof orientation.lock !== 'function' || !orientation.type) return;
+    try { Promise.resolve(orientation.lock(orientation.type)).catch(() => {}); } catch (_) {}
+}
+
+function followDeviceOrientation(phoneTilt, follow) {
+    phoneTilt.follow(follow);
+    if (follow) return;
+    const orientation = typeof screen !== 'undefined' && screen.orientation;
+    if (!orientation || typeof orientation.lock !== 'function') return;
+    try { Promise.resolve(orientation.lock('portrait')).catch(() => {}); } catch (_) {}
 }
 
 function setupFullscreen() {
     const canvas = document.getElementById('visualizer');
     const fps    = document.getElementById('fpsDisplay');
     const gear   = document.getElementById('settingsBtn');
+    const scribeFullscreen = document.getElementById('live-scribe-fullscreen');
+    const phoneTilt = createPhoneTilt();
 
-    const enterFsUI = () => {
-        canvas.classList.add('fullscreen');
-        followDeviceOrientation(true);
-        setVisualizerFullscreen(true);
-        gear.style.display = 'none';
-        fps.classList.add('fullscreen');
-    };
-    const exitFsUI = () => {
-        canvas.classList.remove('fullscreen');
-        followDeviceOrientation(false);
-        setVisualizerFullscreen(false);
-        gear.style.display = '';
-        fps.classList.remove('fullscreen');
-    };
-
-    let showingFs = false;
+    let showing = null;
     const browserFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+
+    const paintFullscreen = view => {
+        const waveform = view === FULLSCREEN_WAVEFORM;
+        canvas.classList.toggle('fullscreen', waveform);
+        fps.classList.toggle('fullscreen', waveform);
+        setVisualizerFullscreen(waveform);
+        setLiveScribeFullscreen(view === FULLSCREEN_TRANSCRIPT);
+        gear.style.display = view ? 'none' : '';
+        followDeviceOrientation(phoneTilt, !!view);
+    };
 
     const leaveFullscreen = () => {
         if (browserFs()) {
@@ -427,42 +495,56 @@ function setupFullscreen() {
                 else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
             } catch (_) {}
         }
-        showingFs = false;
-        exitFsUI();
+        showing = null;
+        paintFullscreen(null);
     };
 
-    const toggleFullscreen = () => {
-        if (showingFs || browserFs()) {
-            leaveFullscreen();
+    const showFullscreen = view => {
+        if (!view) {
+            if (showing || browserFs()) leaveFullscreen();
             return;
         }
-        const el = document.documentElement;
-        try {
-            if (el.requestFullscreen) Promise.resolve(el.requestFullscreen()).catch(() => {});
-            else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-        } catch (_) {}
-        showingFs = true;
-        enterFsUI();
+        if (view === showing) return;
+        if (!showing) {
+            const el = document.documentElement;
+            try {
+                if (el.requestFullscreen) Promise.resolve(el.requestFullscreen()).then(holdScreenAsItIs, () => {});
+                else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+            } catch (_) {}
+        }
+        showing = view;
+        paintFullscreen(view);
+    };
+
+    const toggleFullscreen = view => {
+        const next = fullscreenAfterTap(showing, view, browserFs());
+        if (next) phoneTilt.askPermission();
+        showFullscreen(next);
     };
     canvas.setAttribute('role', 'button');
     canvas.setAttribute('tabindex', '0');
     canvas.setAttribute('aria-label', 'Toggle fullscreen audio visualizer');
-    canvas.addEventListener('click', toggleFullscreen);
+    canvas.addEventListener('click', () => toggleFullscreen(FULLSCREEN_WAVEFORM));
     canvas.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            toggleFullscreen();
+            toggleFullscreen(FULLSCREEN_WAVEFORM);
         }
     });
+    scribeFullscreen?.addEventListener('click', () => toggleFullscreen(FULLSCREEN_TRANSCRIPT));
+    setLiveScribeFullscreen(false);
 
     document.addEventListener(WAVEFORM_HIDDEN_EVENT, () => {
-        if (showingFs || browserFs()) leaveFullscreen();
+        showFullscreen(fullscreenAfterHidden(showing, FULLSCREEN_WAVEFORM));
+    });
+    document.addEventListener(LIVE_SCRIBE_HIDDEN_EVENT, () => {
+        showFullscreen(fullscreenAfterHidden(showing, FULLSCREEN_TRANSCRIPT));
     });
     document.addEventListener('fullscreenchange', () => {
-        if (!document.fullscreenElement) { showingFs = false; exitFsUI(); }
+        if (!document.fullscreenElement) { showing = null; paintFullscreen(null); }
     });
     document.addEventListener('webkitfullscreenchange', () => {
-        if (!document.webkitFullscreenElement) { showingFs = false; exitFsUI(); }
+        if (!document.webkitFullscreenElement) { showing = null; paintFullscreen(null); }
     });
 }
 

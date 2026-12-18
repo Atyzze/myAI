@@ -811,10 +811,95 @@ try {
                  canvasHeight: canvas.getBoundingClientRect().height,
                  clockReachable: !!hit && !!hit.closest && !!hit.closest('#rec-${stripRec}') };
     })()`);
-    await stopRecording(app, stripRec);
-    await app.send('Emulation.clearDeviceMetricsOverride');
     ok(strip.panel && strip.canvasHeight <= 60 && strip.clockReachable,
        `with the live panel open on a phone the waveform is a thin strip and the live row can be seen and tapped (${JSON.stringify(strip)})`);
+
+    journey('On a phone, ⛶ on the live panel shows the live transcript fullscreen; held sideways, it and the waveform turn with '
+        + 'the phone even though the screen stays portrait; leaving, or stopping the recording, puts everything back');
+    await app.evaluate(`(() => {
+        document.documentElement.requestFullscreen = undefined;
+        document.documentElement.webkitRequestFullscreen = undefined;
+        return true;
+    })()`);
+    const holdPhone = (beta, gamma) => app.send('DeviceOrientation.setDeviceOrientationOverride', { alpha: 0, beta, gamma });
+    const turnBecomes = turn => waitFor(app,
+        `document.documentElement.getAttribute('data-turn') === ${turn === null ? 'null' : `'${turn}'`}`, 3000);
+    const tapOn = selector => app.evaluate(`document.querySelector('${selector}').click(); true`, { userGesture: true });
+    const fullscreenLayout = () => app.evaluate(`(() => {
+        const box = el => { const r = el.getBoundingClientRect();
+            return { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }; };
+        const panel = document.getElementById('live-scribe');
+        const canvas = document.getElementById('visualizer');
+        const button = document.getElementById('live-scribe-fullscreen');
+        return { turn: document.documentElement.getAttribute('data-turn'),
+                 full: document.body.classList.contains('live-scribe-full'),
+                 wave: canvas.classList.contains('fullscreen'),
+                 pressed: button.getAttribute('aria-pressed'),
+                 gear: document.getElementById('settingsBtn').style.display,
+                 overflow: getComputedStyle(document.documentElement).overflowY,
+                 panel: box(panel), panelLayout: [panel.offsetWidth, panel.offsetHeight],
+                 head: box(panel.querySelector('.live-scribe-head')),
+                 copy: box(document.getElementById('live-scribe-copy')), button: box(button),
+                 close: box(panel.querySelector('.live-scribe-close')),
+                 canvas: box(canvas), canvasLayout: [canvas.offsetWidth, canvas.offsetHeight] };
+    })()`);
+    const near = (a, b) => Math.abs(a - b) <= 2;
+    const inPanel = await fullscreenLayout();
+    await holdPhone(0, -90);
+    await sleep(700);
+    const sidewaysNotFull = await fullscreenLayout();
+    await holdPhone(90, 0);
+    await tapOn('#live-scribe-fullscreen');
+    const textFull = await fullscreenLayout();
+    await holdPhone(3, -87);
+    await turnBecomes('90');
+    const leftEdgeDown = await fullscreenLayout();
+    await holdPhone(-3, 87);
+    await turnBecomes('-90');
+    const rightEdgeDown = await fullscreenLayout();
+    await holdPhone(88, 0);
+    await turnBecomes(null);
+    const uprightAgain = await fullscreenLayout();
+    await tapOn('#live-scribe-fullscreen');
+    const textLeft = await fullscreenLayout();
+    await holdPhone(0, -90);
+    await sleep(700);
+    const sidewaysAfter = await fullscreenLayout();
+    await tapOn('#visualizer');
+    await turnBecomes('90');
+    const waveSplit = await fullscreenLayout();
+    await tapOn('#live-scribe-fullscreen');
+    const switched = await fullscreenLayout();
+    await stopRecording(app, stripRec);
+    const afterStop = await fullscreenLayout();
+    await app.send('DeviceOrientation.clearDeviceOrientationOverride');
+    await app.send('Emulation.clearDeviceMetricsOverride');
+    ok(inPanel.copy.left < inPanel.button.left && inPanel.button.left < inPanel.close.left
+       && inPanel.close.left + inPanel.close.width <= 393 && inPanel.pressed === 'false',
+       `⛶ sits between 📋 and ✕ in the live panel's header, on screen (${JSON.stringify([inPanel.copy, inPanel.button, inPanel.close])})`);
+    ok(sidewaysNotFull.turn === null && !sidewaysNotFull.full,
+       'with nothing fullscreen, holding the phone sideways turns nothing');
+    ok(textFull.full && textFull.pressed === 'true' && textFull.gear === 'none' && textFull.overflow === 'hidden'
+       && textFull.panel.left === 0 && textFull.panel.top === 0 && near(textFull.panel.width, 393) && near(textFull.panel.height, 850),
+       `⛶ shows the live transcript over the whole screen (${JSON.stringify(textFull.panel)})`);
+    ok(leftEdgeDown.panelLayout[0] > leftEdgeDown.panelLayout[1] && near(leftEdgeDown.panel.width, 393) && near(leftEdgeDown.panel.height, 850)
+       && leftEdgeDown.head.left >= 393 / 2,
+       `held sideways with its left edge down, the transcript is laid out landscape across the whole screen, its header at the side that is now the top (${JSON.stringify(leftEdgeDown)})`);
+    ok(rightEdgeDown.panelLayout[0] > rightEdgeDown.panelLayout[1] && rightEdgeDown.head.left + rightEdgeDown.head.width <= 393 / 2,
+       `and held the other way, its header moves to the other side (${JSON.stringify(rightEdgeDown.head)})`);
+    ok(near(uprightAgain.panelLayout[0], 393) && near(uprightAgain.panelLayout[1], 850) && uprightAgain.full,
+       'held upright again, the fullscreen transcript is portrait again');
+    ok(!textLeft.full && textLeft.pressed === 'false' && textLeft.turn === null && textLeft.gear !== 'none' && textLeft.overflow !== 'hidden',
+       `a second tap on ⛶ leaves fullscreen, with ⚙️ back and the page scrollable (${JSON.stringify(textLeft)})`);
+    ok(sidewaysAfter.turn === null,
+       'and afterwards holding the phone sideways turns nothing: turning stops with the fullscreen view');
+    ok(waveSplit.wave && waveSplit.panelLayout[0] > waveSplit.panelLayout[1] && waveSplit.canvasLayout[0] > waveSplit.canvasLayout[1]
+       && waveSplit.canvas.left === 0 && near(waveSplit.canvas.width, 393 / 2) && near(waveSplit.panel.left, 393 / 2),
+       `the fullscreen waveform turns too, with the live transcript above it as the phone is held (${JSON.stringify([waveSplit.canvas, waveSplit.panel])})`);
+    ok(switched.full && !switched.wave && switched.turn === '90' && switched.panelLayout[0] > switched.panelLayout[1],
+       '⛶ in the waveform\'s split view switches to the fullscreen transcript, still turned');
+    ok(!afterStop.full && !afterStop.wave && afterStop.turn === null && afterStop.gear !== 'none' && afterStop.overflow !== 'hidden',
+       `stopping the recording leaves the fullscreen transcript and turns the page back (${JSON.stringify(afterStop)})`);
 
     journey('The waveform frame rate is a setting: 10 frames a second draws about ten and sleeps in between, '
         + 'off hides the waveform and draws nothing, and a change applies to the recording in progress');

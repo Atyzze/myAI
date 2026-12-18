@@ -38,6 +38,10 @@ The live transcript treats model output as revisable evidence. A phrase repeated
 
 Speaker naming is deliberately confirm-before-apply. When conversation evidence suggests a name, the app shows the suggestion; saying `confirm speaker N` accepts it. There is no numbered "system z" command menu.
 
+## Fullscreen, and holding the phone sideways
+
+During a recording, a tap on the waveform shows it over the whole screen, and ⛶ in the live panel's header, between 📋 and ✕, does the same for the live transcript and its translation boxes. A second tap leaves; a tap on ⛶ while the waveform is fullscreen switches to the transcript; hiding the live panel, Stop, or the browser leaving fullscreen ends it too. Held sideways, either view turns to landscape with the phone and back when it is held upright again. The app itself stays in portrait: an installed app keeps the manifest's portrait whatever a page asks, and a phone with auto-rotate off never turns at all, so the view is turned by the page from the phone's tilt sensor, which is read only while a fullscreen view is showing. A tilt has to last a moment, a phone lying flat says nothing, and a screen the system has already turned is not turned twice. An iPhone asks once for motion access the first time a view goes fullscreen.
+
 ## Starting from the clipboard
 
 The 📋 button beside Start Recording begins a recording that carries the clipboard's text as context. A pasted note becomes an ordinary context item on the recording, so it is shown, fed to the AI, exported, retained and deleted on exactly the same terms as context carried over from an earlier recording. Oversized pastes are capped rather than sent whole.

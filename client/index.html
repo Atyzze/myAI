@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="myai-build" content="146">
+<meta name="myai-build" content="147">
 
 <meta http-equiv="Content-Security-Policy" content="
   default-src 'self';
@@ -389,6 +389,12 @@ body.live-scribe-on #footer{bottom:50vh}
 .live-scribe-copy{flex-shrink:0;background:transparent;border:1px solid #444;color:#bbb;border-radius:8px;width:28px;height:28px;font-size:12px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0;flex-shrink:0;margin-right:6px}
 .live-scribe-copy:hover{background:#222;border-color:#888;color:#fff}
 .live-scribe-copy.done{border-color:#4caf50;color:#4caf50}
+.live-scribe-full-btn{flex-shrink:0;background:transparent;border:1px solid #444;color:#bbb;border-radius:8px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;padding:0;margin-right:6px;cursor:pointer}
+.live-scribe-full-btn:hover{background:#222;border-color:#888;color:#fff}
+.live-scribe-full-btn svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.live-scribe-full-btn .fs-leave,.live-scribe-full-btn[aria-pressed="true"] .fs-enter{display:none}
+.live-scribe-full-btn[aria-pressed="true"] .fs-leave{display:block}
+.live-scribe-full-btn[aria-pressed="true"]{border-color:#00bcd4;color:#00bcd4}
 .live-scribe-close{flex-shrink:0;background:transparent;border:1px solid #444;color:#bbb;border-radius:8px;width:28px;height:28px;font-size:12px;line-height:1;display:flex;align-items:center;justify-content:center;padding:0;flex-shrink:0}
 .live-scribe-close:hover{background:#222;border-color:#888;color:#fff}
 #live-scribe-body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 16px}
@@ -432,6 +438,16 @@ body.live-scribe-on #footer{bottom:50vh}
 
 body.live-scribe-on #visualizer.fullscreen{top:50vh;bottom:auto;height:50vh}
 body.live-scribe-on.viz-fullscreen #live-scribe{top:0;bottom:auto;height:50vh;z-index:502;border-top:0;border-bottom:1px solid #2a2a33;padding-bottom:0}
+body.live-scribe-full #live-scribe{top:0;bottom:0;height:auto;z-index:502;border-top:0;box-shadow:none}
+html:has(body.live-scribe-full),
+body.live-scribe-full{overflow:hidden}
+
+html[data-turn="90"]{--turn:90deg;--turn-top:75%;--turn-bottom:25%}
+html[data-turn="-90"]{--turn:-90deg;--turn-top:25%;--turn-bottom:75%}
+html[data-turn] #visualizer.fullscreen,
+html[data-turn] body.live-scribe-full #live-scribe{right:auto;bottom:auto;top:50%;left:50%;width:100vh;width:100dvh;height:100vw;height:100dvw;transform:translate(-50%,-50%) rotate(var(--turn))}
+html[data-turn] body.live-scribe-on #visualizer.fullscreen{left:var(--turn-bottom);height:50vw;height:50dvw}
+html[data-turn] body.live-scribe-on.viz-fullscreen #live-scribe{right:auto;bottom:auto;top:50%;left:var(--turn-top);width:100vh;width:100dvh;height:50vw;height:50dvw;transform:translate(-50%,-50%) rotate(var(--turn))}
 
 #footer{position:fixed;left:5%;right:5%;margin:auto;bottom:0;background:transparent;padding:0;border-radius:0;box-shadow:none;display:flex;flex-direction:column;align-items:center;max-width:420px;gap:0;pointer-events:none}
 #footer.recording{background:#111;padding:14px 16px 18px;border-radius:24px 24px 0 0;box-shadow:0 -2px 10px rgba(0,0,0,.5);pointer-events:all}
@@ -506,7 +522,7 @@ body.live-scribe-on.viz-fullscreen #live-scribe{top:0;bottom:auto;height:50vh;z-
     <p>The recording in progress shows a LIVE badge. Only one tab records at a time; other tabs show <strong>LIVE · OTHER TAB</strong>. After Stop the recording says <strong>Saving…</strong> until it is saved. If a tab is closed during a recording, any tab still open recovers what it stored, within a minute and without a reload; until then the recording offers <strong>Recover now</strong> and Delete. If the whole app was closed, by a crash or by the phone, the recording is recovered as soon as the app is opened again, and its row says whether that happened while recording or at which step of Stop. What the app was doing at the time is in <strong>🧾 Open system logs</strong> at the top of this page.</p>
 
     <h3>📝 Live transcription</h3>
-    <p>📝 beside Start Recording starts a recording with live transcription on, whatever the setting says; 📋 on the other side starts one with the clipboard as context (or, during a recording, adds to it), and the big button starts a plain one that follows the setting. During a recording, 📝 shows or hides the transcript a few seconds behind speech; tap the waveform for fullscreen; Settings can draw it less often, or not at all, to save battery. Italic text is the sentence still being spoken. If the connection drops, audio waits in order and is sent when it returns. If the server keeps failing on a few seconds of audio while it answers the rest, that part is left out here with a note. With <strong>Auto-transcribe</strong> on, every part the live transcript missed is transcribed after the recording; with it off, the saved transcript marks each such part <strong>[not transcribed live]</strong> and the recording offers <strong>📝 Fill gaps</strong>, which sends only those parts. The live transcript is saved with the recording as it grows, at least every five minutes, and transcribing after recording only sends the parts it missed. <strong>Cleanup pass</strong> in Settings rereads the whole recording.</p>
+    <p>📝 beside Start Recording starts a recording with live transcription on, whatever the setting says; 📋 on the other side starts one with the clipboard as context (or, during a recording, adds to it), and the big button starts a plain one that follows the setting. During a recording, 📝 shows or hides the transcript a few seconds behind speech; tap the waveform for fullscreen, or ⛶ on the transcript for the transcript fullscreen, and either turns sideways when you hold the phone sideways; Settings can draw the waveform less often, or not at all, to save battery. Italic text is the sentence still being spoken. If the connection drops, audio waits in order and is sent when it returns. If the server keeps failing on a few seconds of audio while it answers the rest, that part is left out here with a note. With <strong>Auto-transcribe</strong> on, every part the live transcript missed is transcribed after the recording; with it off, the saved transcript marks each such part <strong>[not transcribed live]</strong> and the recording offers <strong>📝 Fill gaps</strong>, which sends only those parts. The live transcript is saved with the recording as it grows, at least every five minutes, and transcribing after recording only sends the parts it missed. <strong>Cleanup pass</strong> in Settings rereads the whole recording.</p>
     <p>A phrase repeated where two audio windows overlap is re-listened to, and changed only when the second listen clearly hears it once.</p>
 
     <h3>🎤 Is it really recording?</h3>
@@ -763,6 +779,7 @@ body.live-scribe-on.viz-fullscreen #live-scribe{top:0;bottom:auto;height:50vh;z-
     <span class="live-scribe-info"><span id="live-scribe-speakers"></span><span id="live-scribe-languages"></span><span id="live-scribe-hearing">· quiet ·</span></span>
     <div class="live-scribe-meter-wrap" aria-hidden="true"><div id="live-scribe-meter"></div></div>
     <button class="live-scribe-copy" id="live-scribe-copy" title="Copy the whole transcript" aria-label="Copy transcript">📋</button>
+    <button class="live-scribe-full-btn" id="live-scribe-fullscreen" aria-pressed="false" title="Fullscreen; turns with the phone" aria-label="Show live transcription fullscreen"><svg class="fs-enter" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 5.5v-4h4M10.5 1.5h4v4M14.5 10.5v4h-4M5.5 14.5h-4v-4"/></svg><svg class="fs-leave" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 1.5v4h-4M14.5 5.5h-4v-4M10.5 14.5v-4h4M1.5 10.5h4v4"/></svg></button>
     <button class="live-scribe-close" data-action="closeLiveScribe" title="Hide live transcription" aria-label="Hide live transcription">✕</button>
     <span class="live-scribe-status" id="live-scribe-status" role="status" aria-live="polite"></span>
   </div>

@@ -97,7 +97,9 @@ globalThis.document = {
     },
     querySelector() { return null; },
     querySelectorAll() { return []; },
-    addEventListener() {}, removeEventListener() {}
+    addEventListener() {}, removeEventListener() {},
+    dispatched: [],
+    dispatchEvent(event) { this.dispatched.push(event.type); return true; }
 };
 globalThis.window = {
     addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
@@ -204,6 +206,19 @@ async function settle(rounds = 40) {
     eq(scribe.liveScribeResult(), null,
        'closing discards the transcript outright, unlike pausing');
     scribe.closeLiveScribe();
+}
+
+{
+    ok(scribe.startLiveScribe(13, RATE, 0) === true, 'panel hidden: a recording starts with the live panel showing');
+    document.dispatched = [];
+    scribe.pauseLiveScribe();
+    const afterPause = document.dispatched.filter(type => type === scribe.LIVE_SCRIBE_HIDDEN_EVENT).length;
+    ok(scribe.startLiveScribe(13, RATE, 0) === true, 'panel hidden: and is resumed');
+    document.dispatched = [];
+    scribe.closeLiveScribe();
+    const afterClose = document.dispatched.filter(type => type === scribe.LIVE_SCRIBE_HIDDEN_EVENT).length;
+    ok(afterPause >= 1 && afterClose >= 1,
+       `hiding the live panel, by ✕, 📝 or Stop, tells the page, so a fullscreen live transcript is left with it (${afterPause}, ${afterClose})`);
 }
 
 {
