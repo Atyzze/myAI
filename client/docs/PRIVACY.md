@@ -30,7 +30,7 @@ A live transcript or reply opened in a window of its own is drawn into that wind
 
 ## Reply/translation boundary
 
-Replies and translation use the configured Ollama-compatible route and the same selected AI model. Text sent to that service follows that service's own deployment/storage policy; myAI cannot turn a separately configured model server into an ephemeral service.
+Replies and translation use the AI server route configured in Settings (`/ai` by default, a path on the app's own site) and the same selected AI model, whether that server is basalt, Ollama or another OpenAI-compatible server. Text sent to that service follows that service's own deployment/storage policy; myAI cannot turn a separately configured model server into an ephemeral service. Detecting which kind of server answers sends no text: it asks `/api/version` and `/v1/models` only.
 
 ## Local deletion
 

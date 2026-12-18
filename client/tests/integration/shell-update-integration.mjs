@@ -40,7 +40,7 @@ async function startServer({ build, redirectIndex = false }) {
     const state = { build, missing: null, redirectIndex, markWorker: null };
     const server = http.createServer((req, res) => {
         const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-        if (pathname.startsWith('/ollama') || pathname.startsWith('/transcribe')) {
+        if (pathname.startsWith('/ai/') || pathname.startsWith('/ollama') || pathname.startsWith('/transcribe')) {
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ models: [] }));
             return;

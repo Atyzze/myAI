@@ -1,5 +1,77 @@
 export const mutations = [
     {
+        id: 'MUT-CHAT-REASONING-AS-REPLY',
+        file: 'src/js/ai-server-core.js',
+        from: "        if (typeof reasoning === 'string') thinking(reasoning, events);",
+        to: "        if (typeof reasoning === 'string') answer(reasoning, events);",
+        command: ['node', 'tests/unit/pure.test.mjs'],
+        expected: /reasoning_content is thinking, its content the answer/
+    },
+    {
+        id: 'MUT-CHAT-DONE-WITHOUT-FINISH',
+        file: 'src/js/ai-server-core.js',
+        from: '            if (finishReason && !doneSent) done(events);',
+        to: '            if (!doneSent) done(events);',
+        command: ['node', 'tests/unit/pure.test.mjs'],
+        expected: /a stream that stops without a finish reason or \[DONE\] never says it is done/
+    },
+    {
+        id: 'MUT-CHAT-USAGE-IGNORED',
+        file: 'src/js/ai-server-core.js',
+        from: "        if (obj.usage && typeof obj.usage === 'object') usage = obj.usage;",
+        to: "        if (false) usage = obj.usage;",
+        command: ['node', 'tests/unit/pure.test.mjs'],
+        expected: /the usage chunk after the finish carries the server's real token counts/
+    },
+    {
+        id: 'MUT-THINK-TAG-IN-REPLY',
+        file: 'src/js/ai-server-core.js',
+        from: "                    if (lead.startsWith(THINK_OPEN)) { mode = 'think';",
+        to: "                    if (false) { mode = 'think';",
+        command: ['node', 'tests/unit/pure.test.mjs'],
+        expected: /between leading <think> tags is thinking/
+    },
+    {
+        id: 'MUT-OPENAI-REPLY-OUTPUT-LIMIT',
+        file: 'src/js/ai-server.js',
+        from: '                body: buildChatRequest({ model, prompt, stream: true }),',
+        to: '                body: buildChatRequest({ model, prompt, stream: true, maxTokens: 10240 }),',
+        command: ['node', 'tests/unit/app-behaviour.test.mjs'],
+        expected: /no context size and no output limit: the server owns the context/
+    },
+    {
+        id: 'MUT-OPENAI-CONTEXT-IGNORED',
+        file: 'src/js/ai-server.js',
+        from: '                if (row && row.contextLength) return row.contextLength;',
+        to: '                if (false) return row.contextLength;',
+        command: ['node', 'tests/unit/app-behaviour.test.mjs'],
+        expected: /longer than the context the server reports is condensed to fit it first/
+    },
+    {
+        id: 'MUT-DETECT-SKIPS-VERSION',
+        file: 'src/js/ai-server.js',
+        from: '        if (isOllamaVersion(await lookup(`${base}/api/version`, signal))) return OLLAMA;',
+        to: '        if (false) return OLLAMA;',
+        command: ['node', 'tests/unit/app-behaviour.test.mjs'],
+        expected: /with basalt stopped and Ollama on the same address, Settings finds Ollama/
+    },
+    {
+        id: 'MUT-REFUSAL-WORDS-DROPPED',
+        file: 'src/js/ai-server-core.js',
+        from: '    return message ? `${who} refused the request${code}: ${message}` : `${who} request failed${code}`;',
+        to: '    return `${who} request failed${code}`;',
+        command: ['node', 'tests/unit/app-behaviour.test.mjs'],
+        expected: /a refusal reaches the person in the server's own words/
+    },
+    {
+        id: 'MUT-AI-MODEL-NOT-MIGRATED',
+        file: 'src/js/config.js',
+        from: "    if (readStored('set-ai-model') === null && legacy.trim() !== '') writeStored('set-ai-model', legacy);\n",
+        to: '',
+        command: ['node', 'tests/unit/app-behaviour.test.mjs'],
+        expected: /a model chosen under the old setting is carried over once/
+    },
+    {
         id: 'MUT-LIVE-COVERAGE-BEFORE-TEXT',
         file: 'src/js/live-scribe-core.js',
         from: 'covered: released.ready.filter(entry => entry.coverage)',
@@ -133,7 +205,7 @@ export const mutations = [
         from: "    if (isApiRoute(url.pathname)) return;",
         to: "    if (isApiRoute(url.pathname)) { event.respondWith(cacheFirstShell(request)); return; }",
         command: ['node', 'tests/unit/sw-routing.test.mjs'],
-        expected: /Ollama GET route is not intercepted or cached|transcription GET route is not intercepted or cached/
+        expected: /AI server GET route is not intercepted or cached|transcription GET route is not intercepted or cached/
     },
     {
         id: 'MUT-RUNNER-SKIP',
@@ -466,8 +538,8 @@ export const mutations = [
     {
         id: 'MUT-TRANSLATE-SPLITS-MODEL',
         file: 'src/js/reply.js',
-        from: "export async function translateLines(prompt, expectedLines, signal, { onTiming = null } = {}) {\n    const base = CONFIG.OLLAMA_URL.replace(/\\/+$/, '');\n    const model = await resolveReplyModel(base);",
-        to: "export async function translateLines(prompt, expectedLines, signal, { onTiming = null } = {}) {\n    const base = CONFIG.OLLAMA_URL.replace(/\\/+$/, '');\n    const model = 'translation-only-model';",
+        from: "export async function translateLines(prompt, expectedLines, signal, { onTiming = null } = {}) {\n    const server = await aiServer();\n    const model = await resolveReplyModel(server);",
+        to: "export async function translateLines(prompt, expectedLines, signal, { onTiming = null } = {}) {\n    const server = await aiServer();\n    const model = 'translation-only-model';",
         command: ['node', 'tests/unit/translate-request.test.mjs'],
         expected: /uses the same selected AI model as replies/
     },
@@ -642,8 +714,8 @@ export const mutations = [
     {
         id: 'MUT-MODEL-PREFLIGHT-UNWIRED',
         file: 'src/js/reply.js',
-        from: '        let preflighted = await ensureModelReady(base, model, progressCallback, ctrl.signal, { numCtx });\n',
-        to: '        let preflighted = false;\n',
+        from: '        let readiness = await server.ensureReady(model, progressCallback, ctrl.signal, plan.readyLimits);\n',
+        to: '        let readiness = false;\n',
         command: ['node', 'tests/unit/app-behaviour.test.mjs'],
         expected: /a reply makes sure the model is loaded before it asks for one/
     },
@@ -1647,15 +1719,15 @@ export const mutations = [
     },
     {
         id: 'MUT-TRANSLATE-OWN-CONTEXT',
-        file: 'src/js/reply.js',
-        from: '            num_ctx: AI_NUM_CTX,\n            num_predict',
-        to: '            num_ctx: 4096,\n            num_predict',
+        file: 'src/js/ai-server.js',
+        from: '                num_ctx: AI_NUM_CTX,\n                num_predict',
+        to: '                num_ctx: 4096,\n                num_predict',
         command: ['node', 'tests/unit/translate-request.test.mjs'],
         expected: /never makes the server reload the model/
     },
     {
         id: 'MUT-WARMUP-DEFAULT-CONTEXT',
-        file: 'src/js/reply.js',
+        file: 'src/js/ai-server.js',
         from: "keep_alive: MODEL_KEEP_ALIVE, options: { num_ctx: numCtx } }",
         to: "keep_alive: MODEL_KEEP_ALIVE }",
         command: ['node', 'tests/unit/translate-request.test.mjs'],
@@ -1663,7 +1735,7 @@ export const mutations = [
     },
     {
         id: 'MUT-REPLY-OWN-CONTEXT',
-        file: 'src/js/reply.js',
+        file: 'src/js/ai-server.js',
         from: 'minCtx: AI_NUM_CTX, maxCtx: ceiling',
         to: 'minCtx: AI_MAX_NUM_CTX, maxCtx: ceiling',
         command: ['node', 'tests/unit/app-behaviour.test.mjs'],
@@ -2367,8 +2439,8 @@ export const mutations = [
     {
         id: 'MUT-SETTINGS-WRITE-ALL',
         file: 'src/js/settings.js',
-        from: "    const modelBefore = getSetting('set-ollama-model');\n    persistEditedHere();",
-        to: "    const modelBefore = getSetting('set-ollama-model');\n    ELEMENT_KEYS.forEach(persistControl);",
+        from: "    const modelBefore = getSetting('set-ai-model');\n    persistEditedHere();",
+        to: "    const modelBefore = getSetting('set-ai-model');\n    ELEMENT_KEYS.forEach(persistControl);",
         command: ['node', 'tests/unit/static.test.mjs'],
         expected: /closing Settings writes only what was edited in this tab/
     },
@@ -2551,8 +2623,8 @@ export const mutations = [
     {
         id: 'MUT-REPLY-EARLY-CANCEL-IGNORED',
         file: 'src/js/reply.js',
-        from: '        model = await resolveReplyModel(base);\n        if (ctrl.signal.aborted) throw abortError();',
-        to: '        model = await resolveReplyModel(base);',
+        from: '        model = await resolveReplyModel(server);\n        if (ctrl.signal.aborted) throw abortError();',
+        to: '        model = await resolveReplyModel(server);',
         command: ['node', 'tests/unit/static.test.mjs'],
         expected: /a reply is cancellable from its first moment/
     },
@@ -2799,9 +2871,9 @@ export const mutations = [
     },
     {
         id: 'MUT-FIRST-BYTE-FIXED',
-        file: 'src/js/reply.js',
-        from: '    const firstByteMs = firstByteTimeoutMs(numCtx, CONFIG.REMOTE_FIRST_BYTE_TIMEOUT_MS);',
-        to: '    const firstByteMs = CONFIG.REMOTE_FIRST_BYTE_TIMEOUT_MS;',
+        file: 'src/js/ai-server.js',
+        from: '            const firstByteMs = firstByteTimeoutMs(numCtx, CONFIG.REMOTE_FIRST_BYTE_TIMEOUT_MS);',
+        to: '            const firstByteMs = CONFIG.REMOTE_FIRST_BYTE_TIMEOUT_MS;',
         command: ['node', 'tests/unit/app-behaviour.test.mjs'],
         expected: /waits for its first word according to the context it needs/
     },
@@ -3016,8 +3088,8 @@ export const mutations = [
     {
         id: 'MUT-DEFAULT-MODEL-UNDOCUMENTED',
         file: 'src/js/config.js',
-        from: "    'set-ollama-model':     'qwen3.8:27b',",
-        to: "    'set-ollama-model':     'gemma4:31b',",
+        from: "    'set-ai-model':         'qwen4',",
+        to: "    'set-ai-model':         'gemma4:31b',",
         command: ['node', 'tests/unit/static.test.mjs'],
         expected: /the README names the default AI model the code uses/
     },

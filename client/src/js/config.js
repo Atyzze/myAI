@@ -29,7 +29,9 @@ export const CONFIG = {
     MODEL_SWAP_GRACE_MS:    90000,
     TRANSCRIBE_CONCURRENCY: 10,
 
-    OLLAMA_URL:             '/ollama',
+    // The AI server (basalt, Ollama or another OpenAI-compatible server) is reached through this
+    // path on the app's own site; Settings can name another path.
+    AI_URL:                 '/ai',
     TRANSCRIBE_URL:         '/transcribe',
     CAPABILITIES_URL:       '/capabilities'
 };
@@ -46,7 +48,9 @@ export const SETTINGS_DEFAULTS = {
     'set-compact-mode':     'on',
     'set-ai-instructions':  DEFAULT_AI_INSTRUCTIONS,
     'set-transcribe-lang':  'auto',
-    'set-ollama-model':     'qwen3.8:27b',
+    'set-ai-model':         'qwen4',
+    'set-ai-url':           '/ai',
+    'set-ai-server':        'detect',
     'set-recording-format': 'opus',
     'set-live-transcribe':  'off',
     'set-speaker-detection': 'off',
@@ -74,10 +78,22 @@ export function getSetting(key) {
     return value;
 }
 
+// Build 147 renamed the AI model setting (set-ollama-model), since the server need not be Ollama. A
+// model chosen under the old name is carried over once, and the old name removed, so it is never
+// read again.
+export function migrateStoredSettings() {
+    const legacy = readStored('set-ollama-model');
+    if (legacy === null) return false;
+    if (readStored('set-ai-model') === null && legacy.trim() !== '') writeStored('set-ai-model', legacy);
+    try { localStorage.removeItem('set-ollama-model'); } catch (_) {}
+    return true;
+}
+
 export function confirmServerProcessing() {
     const key = 'server-processing-consent-v1';
     if (readStored(key) === '1') return true;
-    const accepted = confirm(`AI processing uses your configured server.\n\nTranscription uploads audio chunks to /transcribe. Replies send transcript, context and AI instructions to /ollama.\n\nContinue?`);
+    const aiRoute = (getSetting('set-ai-url') || CONFIG.AI_URL).trim();
+    const accepted = confirm(`AI processing uses your configured server.\n\nTranscription uploads audio chunks to /transcribe. Replies send transcript, context and AI instructions to ${aiRoute}.\n\nContinue?`);
     if (accepted) writeStored(key, '1');
     return accepted;
 }

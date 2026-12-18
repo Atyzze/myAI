@@ -671,6 +671,144 @@ function zipEntries(bytes) {
     globalThis.fetch = realFetch;
 }
 
+// basalt behind /ai (Build 147): Detect finds it, Settings says so, and a reply goes over its
+// OpenAI-compatible API with the server owning the context, its reasoning kept and its refusals shown.
+{
+    await clearAll();
+    const reply = await import('../../src/js/reply.js');
+    const aiServer = await import('../../src/js/ai-server.js');
+    const { migrateStoredSettings } = await import('../../src/js/config.js');
+    const live = await import('../../src/js/live-tabs.js');
+
+    localStorage.setItem('set-ollama-model', 'qwen3.8');
+    migrateStoredSettings();
+    ok(localStorage.getItem('set-ai-model') === 'qwen3.8' && localStorage.getItem('set-ollama-model') === null,
+       'migration: a model chosen under the old setting is carried over once, and the old setting removed');
+    localStorage.setItem('set-ollama-model', 'gemma4:31b');
+    migrateStoredSettings();
+    ok(localStorage.getItem('set-ai-model') === 'qwen3.8' && localStorage.getItem('set-ollama-model') === null,
+       'migration: an older tab writing the old setting later never overrides the model chosen since');
+    localStorage.removeItem('set-ai-model');
+
+    const sse = obj => `data: ${typeof obj === 'string' ? obj : JSON.stringify(obj)}\n\n`;
+    const chunk = (delta, finish = null) => ({ id: 'chatcmpl-9', object: 'chat.completion.chunk', created: 1765600100,
+                                                 model: 'qwen4', choices: [{ index: 0, delta, finish_reason: finish }] });
+    const WHOLE = sse(chunk({ role: 'assistant', content: null }))
+        + sse(chunk({ reasoning_content: 'The user wants' })) + sse(chunk({ reasoning_content: ' a date.' }))
+        + ': keep-alive\n\n'
+        + sse(chunk({ content: 'Friday' })) + sse(chunk({ content: ' works.' })) + sse(chunk({}, 'stop'))
+        + sse({ id: 'chatcmpl-9', object: 'chat.completion.chunk', model: 'qwen4', choices: [],
+                usage: { prompt_tokens: 7200, completion_tokens: 12, total_tokens: 7212 } })
+        + sse('[DONE]');
+    const rows = () => [
+        { id: 'qwen4', object: 'model', owned_by: 'basalt', status: 'loaded', context_length: contextOfQwen4,
+          meta: { n_ctx: contextOfQwen4 }, reasoning: { supported_efforts: ['high', 'medium', 'low', 'none'] } },
+        { id: 'qwen3.8', object: 'model', owned_by: 'basalt', status: qwen38State, context_length: 131072, meta: { n_ctx: 131072 } }
+    ];
+    let contextOfQwen4 = 262144;
+    let qwen38State = 'unloaded';
+    let engine = 'basalt';
+    let chatBody = WHOLE;
+    let chatRefusal = null;
+    const requests = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+        const path = String(url);
+        requests.push({ path, body: init.body ? JSON.parse(init.body) : null });
+        const json = (body, status = 200) => ({ ok: status < 400, status, async json() { return body; }, async text() { return JSON.stringify(body); } });
+        if (engine === 'ollama') {
+            if (path.endsWith('/api/version')) return json({ version: '0.40.21' });
+            if (path.endsWith('/api/tags')) return json({ models: [{ name: 'qwen4:latest' }, { name: 'qwen3.8:latest' }] });
+            if (path.endsWith('/api/ps')) return json({ models: [{ name: 'qwen4:latest', size: 100, size_vram: 80 }] });
+            if (path.endsWith('/v1/models')) return json({ object: 'list', data: [{ id: 'qwen4:latest', object: 'model', owned_by: 'library' }] });
+            return json({});
+        }
+        if (path.endsWith('/api/version')) return { ok: false, status: 404, async json() { throw new SyntaxError('not JSON'); }, async text() { return 'Not Found'; } };
+        if (path.endsWith('/v1/models')) return json({ object: 'list', data: rows() });
+        if (path.endsWith('/v1/chat/completions')) {
+            if (chatRefusal) return json({ error: { message: chatRefusal, type: 'invalid_request_error', code: 400 } }, 400);
+            return new Response(chatBody, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        return json({ error: 'unexpected' }, 404);
+    };
+    aiServer.forgetAiServer();
+    reply.forgetModelChoices();
+    localStorage.setItem('server-processing-consent-v1', '1');
+    const askedWith = async (transcript, recName) => {
+        reply.forgetModelChoices();
+        requests.length = 0;
+        const id = await addRecording({ filename: recName, transcripts: [{ id: 1, text: transcript, plain: transcript, time: Date.now() }] });
+        let failure = '';
+        const progress = [];
+        try { await reply.runSummary(id, text => progress.push(text)); } catch (err) { failure = `${err.name}: ${err.message}`; }
+        const chat = requests.find(request => request.path.endsWith('/v1/chat/completions'));
+        return { id, failure, progress, chat, stored: (await row(id)).summaries || [] };
+    };
+
+    await window.refreshAiServer();
+    eq(document.getElementById('ai-server-status').textContent, 'OpenAI-compatible server at /ai (detected)',
+       'settings: Detect finds basalt at /ai and says which kind of server answered');
+    ok(/qwen4 · 262,144 tokens/.test(document.getElementById('set-ai-model').innerHTML)
+       && /context of 262,144 tokens/.test(document.getElementById('ai-model-status').textContent),
+       `settings: the model list shows the context the server reports (${document.getElementById('ai-model-status').textContent})`);
+    eq(document.getElementById('ai-loaded-status').textContent, 'qwen4',
+       'settings: "Loaded on the server" works for basalt too, from its model listing');
+
+    const whole = await askedWith('We agreed to ship on Friday.', 'basalt reply');
+    ok(whole.chat && whole.chat.path === '/ai/v1/chat/completions' && whole.chat.body.model === 'qwen4' && whole.chat.body.stream === true,
+       `basalt reply: the default model qwen4 is asked over the chat completions route at /ai (${whole.failure})`);
+    ok(whole.chat && !('max_tokens' in whole.chat.body) && !('options' in whole.chat.body) && !('keep_alive' in whole.chat.body)
+       && /We agreed to ship on Friday\./.test(whole.chat.body.messages[0].content),
+       `basalt reply: with the transcript, and no context size and no output limit: the server owns the context (${JSON.stringify(whole.chat && whole.chat.body).slice(0, 300)})`);
+    ok(whole.stored.length === 1 && whole.stored[0].text === 'Friday works.' && whole.stored[0].thinking === 'The user wants a date.'
+       && !whole.stored[0].end && whole.stored[0].model === 'qwen4',
+       `basalt reply: the reply is stored whole, with its reasoning kept beside it (${JSON.stringify(whole.stored[0])})`);
+    ok(whole.progress.indexOf('__thinking__') >= 0 && whole.progress.indexOf('__thinking__') < whole.progress.indexOf('__first_token__'),
+       'basalt reply: the reasoning streams before the answer, for the folded view');
+
+    contextOfQwen4 = 16384;
+    const long = await askedWith('word '.repeat(30000), 'basalt long');
+    const sentChars = long.chat ? long.chat.body.messages[0].content.length : 0;
+    ok(long.stored[0] && long.stored[0].condensed && sentChars > 0 && sentChars < 150000
+       && long.progress.includes('Context condensed to fit 16,384 tokens...'),
+       `basalt reply: a transcript longer than the context the server reports is condensed to fit it first (${sentChars} chars, ${long.failure})`);
+    const scales = JSON.parse(localStorage.getItem('ai-token-scale') || '{}');
+    ok(Number(scales.qwen4) > 1.1, `basalt reply: the prompt count from the usage chunk teaches the token estimate (${JSON.stringify(scales)})`);
+    contextOfQwen4 = 262144;
+
+    chatRefusal = 'prompt of 300000 tokens does not fit the KV pool (262144 tokens)';
+    const refused = await askedWith('We agreed to ship on Friday.', 'basalt refused');
+    ok(/Reply server refused the request \(HTTP 400\): prompt of 300000 tokens does not fit the KV pool/.test(refused.failure)
+       && refused.stored.length === 0,
+       `basalt reply: a refusal reaches the person in the server's own words, and nothing is stored (${refused.failure})`);
+    chatRefusal = null;
+
+    chatBody = sse(chunk({ content: 'Half an' })) + sse(chunk({ content: ' answer' }));
+    const dropped = await askedWith('We agreed to ship on Friday.', 'basalt dropped');
+    ok(dropped.stored[0] && dropped.stored[0].end && dropped.stored[0].end.state === 'interrupted'
+       && /^Half an answer\n\n⚠️ Reply interrupted/.test(dropped.stored[0].text),
+       `basalt reply: a stream that stops without a finish is stored as interrupted (${JSON.stringify(dropped.stored[0] && dropped.stored[0].end)})`);
+    chatBody = WHOLE;
+
+    localStorage.setItem('set-ai-model', 'qwen3.8');
+    const cold = await askedWith('We agreed to ship on Friday.', 'basalt cold');
+    ok(cold.progress.includes('Loading qwen3.8 on the server...') && cold.chat && cold.chat.body.model === 'qwen3.8'
+       && cold.stored.length === 1,
+       `basalt reply: a model basalt has not loaded is asked for anyway, since basalt loads it for the request, and the wait says so (${cold.progress.join(' | ')})`);
+    localStorage.removeItem('set-ai-model');
+
+    engine = 'ollama';
+    await window.refreshAiServer();
+    eq(document.getElementById('ai-server-status').textContent, 'Ollama at /ai (detected)',
+       'rollback: with basalt stopped and Ollama on the same address, Settings finds Ollama');
+    ok(/qwen4:latest .*80% on GPU, the rest on CPU/.test(document.getElementById('ai-loaded-status').textContent),
+       `rollback: and Ollama's GPU placement shows again (${document.getElementById('ai-loaded-status').textContent})`);
+
+    globalThis.fetch = realFetch;
+    aiServer.forgetAiServer();
+    reply.forgetModelChoices();
+}
+
 // A recording that stopped on a capture failure carries a notice; ✕ dismisses it for good.
 {
     await clearAll();

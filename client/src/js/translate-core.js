@@ -346,6 +346,11 @@ export function translationTimeoutMs(lines) {
     return TRANSLATE_TIMEOUT_BASE_MS + TRANSLATE_TIMEOUT_PER_LINE_MS * count;
 }
 
+// The output a translation batch may use: room for every line and its numbering, never a whole reply.
+export function translationOutputLimit(lines) {
+    return Math.min(4096, 160 * Math.max(1, Math.floor(Number(lines) || 1)) + 128);
+}
+
 export function translationTimeoutError(timeoutMs) {
     const ms = Math.max(0, Math.round(Number(timeoutMs) || 0));
     const error = new Error(`the AI model took longer than ${Math.round(ms / 1000)}s to translate`);

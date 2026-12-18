@@ -43,10 +43,10 @@ ok([...index.matchAll(/<script\b[^>]*>/gi)].every(match => /\ssrc\s*=/.test(matc
 ok(!/\son[a-z]+\s*=/.test(index), 'index.html has no inline event attributes');
 
 const config = read('src/js/config.js');
-const defaultModel = config.match(/'set-ollama-model':\s*'([^']+)'/)?.[1] || '';
+const defaultModel = config.match(/'set-ai-model':\s*'([^']+)'/)?.[1] || '';
 ok(defaultModel && read('README.md').includes(`\`${defaultModel}\``),
    `the README names the default AI model the code uses (${defaultModel}), so the two cannot drift apart again`);
-const configuredRoutes = ['OLLAMA_URL', 'TRANSCRIBE_URL', 'CAPABILITIES_URL'].map(key => config.match(new RegExp(`${key}:\\s*'([^']+)'`))?.[1]);
+const configuredRoutes = ['AI_URL', 'TRANSCRIBE_URL', 'CAPABILITIES_URL'].map(key => config.match(new RegExp(`${key}:\\s*'([^']+)'`))?.[1]);
 const swRoutes = (sw.match(/const API_ROUTES\s*=\s*\[([^\]]*)\]/)?.[1] || '')
     .split(',').map(part => part.trim().replace(/^'|'$/g, '')).filter(Boolean);
 ok(JSON.stringify(swRoutes.sort()) === JSON.stringify(configuredRoutes.sort()), 'the service worker excludes exactly the configured API routes');
@@ -87,8 +87,11 @@ for (const id of ['paginationTop', 'pageInfoTop', 'prevPageTopBtn', 'nextPageTop
 const replySource = read('src/js/reply.js');
 const summary = blockAt(replySource, /export async function runSummary\(/);
 ok(summary.length > 0, 'the reply path has a single entry point');
-ok(/keep_alive/.test(summary),
-   'and asks the server to hold the model afterwards, so switching back is not another cold load');
+ok(!/keep_alive|num_ctx|num_predict|\/api\/|\/v1\//.test(replySource),
+   'and names no route and no field of any one server: what goes over the wire is the AI server adapter\'s to say');
+const aiServerSource = read('src/js/ai-server.js');
+ok(/keep_alive: MODEL_KEEP_ALIVE,\n\s*stream: true/.test(blockAt(aiServerSource, /function ollamaAdapter\(/)),
+   'Ollama is asked to hold the model after a reply, so switching back is not another cold load');
 const liveTranslateSource = read('src/js/live-scribe.js');
 const liveFunction = name => blockAt(liveTranslateSource, new RegExp(`(?:^|\\n)\\s*(?:export )?(?:async )?function ${name}\\(`));
 const translationPath = ['requestTranslations', 'recordTranslationTiming', 'checkModelPlacement', 'setTranslateCause']
@@ -189,7 +192,7 @@ const settingsSource = read('src/js/settings.js');
 ok(!/set-translate-model/.test(index + settingsSource + replySource),
    'settings expose one AI model choice rather than a separate translation model');
 const translateFn = blockAt(replySource, /export async function translateLines\(/);
-ok(/const model = await resolveReplyModel\(base\);/.test(translateFn),
+ok(/const model = await resolveReplyModel\(server\);/.test(translateFn),
    'translation resolves the same selected AI model as replies');
 ok(!/^\s*await offerBackupFirst\(\);/m.test(settingsSource),
    'no destructive action runs the backup offer without reading its answer');
@@ -269,7 +272,7 @@ const settingKeys = [...(settingsSource.match(/const ELEMENT_KEYS = \[([\s\S]*?)
 const configDefaults = read('src/js/config.js');
 const switchRows = [...index.matchAll(/<input type="checkbox" role="switch" class="settings-switch" id="([^"]+)" data-on="([^"]+)" data-off="([^"]+)">/g)]
     .map(m => ({ id: m[1], on: m[2], off: m[3], fallback: configDefaults.match(new RegExp(`'${m[1]}':\\s+'([^']*)'`))?.[1] }));
-ok(settingKeys.length === 17 && settingKeys.every(key => (index.match(new RegExp(`id="${key}"`, 'g')) || []).length === 1),
+ok(settingKeys.length === 19 && settingKeys.every(key => (index.match(new RegExp(`id="${key}"`, 'g')) || []).length === 1),
    `every setting Settings stores still has exactly one control in the panel (${settingKeys.length})`);
 ok(switchRows.length === 7 && switchRows.every(row => settingKeys.includes(row.id) && [row.on, row.off].includes(row.fallback)),
    `each switch stands for a setting and its default is one of its two positions (${JSON.stringify(switchRows)})`);
@@ -513,7 +516,7 @@ ok(/\.live-scribe-copy\{flex-shrink:0;/.test(index) && /\.live-scribe-close\{fle
 ok(/\.live-scribe-status\{flex:1 0 100%;/.test(index) && /\.live-scribe-status:empty\{display:none\}/.test(index),
    'the connection status gets a line of its own when there is something to say');
 
-ok(/const modelBefore = getSetting\('set-ollama-model'\);\n\s*persistEditedHere\(\);/.test(settingsSource)
+ok(/const modelBefore = getSetting\('set-ai-model'\);\n\s*persistEditedHere\(\);/.test(settingsSource)
    && /const flush = \(\) => \{\n\s*if \(!settingsOpen\(\)\) return;\n\s*persistEditedHere\(\);/.test(settingsSource)
    && /el\.addEventListener\('input', \(\) => \{ if \(!RETENTION_KEYS\.includes\(k\)\) _editedHere\.add\(k\); \}\);/.test(settingsSource),
    'closing Settings writes only what was edited in this tab, never values another tab changed while it was open');

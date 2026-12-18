@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="myai-build" content="146">
+<meta name="myai-build" content="147">
 
 <meta http-equiv="Content-Security-Policy" content="
   default-src 'self';
@@ -256,6 +256,8 @@ body.compact .action-panel { border: none; background: none; padding: 0; margin:
 .settings-textarea{background:#0a0a0a;border:1px solid #444;color:#ccc;border-radius:6px;padding:8px;font-family:monospace;font-size:12px;resize:vertical;min-height:80px;width:100%}
 .settings-inline{display:flex;gap:6px;align-items:center}
 .settings-inline .settings-select{flex:1;min-width:0}
+.settings-input{background:#0a0a0a;border:1px solid #444;color:#fff;border-radius:6px;padding:7px 10px;font-family:monospace;font-size:13px;flex:1;min-width:0}
+.settings-inline .settings-kind{flex:0 1 auto}
 .settings-refresh{border:1px solid #444;background:#0a0a0a;color:#ccc;border-radius:6px;width:38px;height:38px;font-size:15px;flex-shrink:0;display:flex;align-items:center;justify-content:center;padding:0}
 .settings-refresh:hover{background:#222;border-color:#888}
 .settings-hint{font-size:11px;color:#666;font-family:monospace;word-break:break-word}
@@ -487,7 +489,7 @@ body.live-scribe-on.viz-fullscreen #live-scribe{top:0;bottom:auto;height:50vh;z-
       <button id="help-logs-btn" class="help-update-btn" data-action="openLogs">🧾 Open system logs</button>
     </div>
 
-    <p>Record voice notes in your browser. Recordings and text are stored in this browser. Transcription sends audio to your <code>/transcribe</code> server and replies send text to your <code>/ollama</code> server; the app contacts no other service.</p>
+    <p>Record voice notes in your browser. Recordings and text are stored in this browser. Transcription sends audio to your <code>/transcribe</code> server and replies send text to your AI server at <code>/ai</code> (Settings › AI server); the app contacts no other service.</p>
 
     <h3>🔒 Keep what matters</h3>
     <p class="help-warn"><strong>Clearing browsing data deletes every recording and transcript</strong>, and a private window keeps nothing. The browser can also evict storage when space runs low. Use ⬇️ on a recording or <strong>📦 Download backup</strong> in Settings: a downloaded file is the only copy that cannot disappear.</p>
@@ -691,12 +693,26 @@ body.live-scribe-on.viz-fullscreen #live-scribe{top:0;bottom:auto;height:50vh;z-
     <hr class="settings-divider">
     <div class="settings-section-label">Server</div>
     <div class="settings-row">
-      <label class="settings-label" for="set-ollama-model">AI model</label>
+      <label class="settings-label" for="set-ai-url">AI server</label>
       <div class="settings-inline">
-        <select class="settings-select" id="set-ollama-model" aria-label="AI model"></select>
-        <button class="settings-refresh" data-action="refreshOllamaModels" title="Reload model list from server" aria-label="Reload model list from server">🔄</button>
+        <input class="settings-input" id="set-ai-url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="/ai" aria-label="AI server address">
+        <select class="settings-select settings-kind" id="set-ai-server" aria-label="AI server type">
+          <option value="detect">Detect</option>
+          <option value="openai">OpenAI-compatible</option>
+          <option value="ollama">Ollama</option>
+        </select>
+        <button class="settings-refresh" data-action="refreshAiServer" title="Ask the AI server again" aria-label="Ask the AI server again">🔄</button>
       </div>
-      <div class="settings-hint" id="ollama-model-status">Open settings to load installed models…</div>
+      <div class="settings-hint" id="ai-server-status">Open settings to ask the AI server what it is…</div>
+      <details class="settings-more"><summary>More</summary><div class="settings-hint">A path on this site that your web server passes on to the AI server: basalt, Ollama, or another server with an OpenAI-compatible API (llama.cpp, vLLM, LM Studio). The page can reach only its own site. Detect asks the address which kind it is, again whenever Settings opens and every ten minutes, so stopping one engine and starting another on the same port needs no change here.</div></details>
+    </div>
+    <div class="settings-row">
+      <label class="settings-label" for="set-ai-model">AI model</label>
+      <div class="settings-inline">
+        <select class="settings-select" id="set-ai-model" aria-label="AI model"></select>
+        <button class="settings-refresh" data-action="refreshAiModels" title="Reload model list from server" aria-label="Reload model list from server">🔄</button>
+      </div>
+      <div class="settings-hint" id="ai-model-status">Open settings to load installed models…</div>
       <div class="settings-hint">Used for both replies and live translation. One shared model avoids an unnecessary model swap and keeps the setting unambiguous.</div>
     </div>
     <div class="settings-row">
@@ -704,8 +720,8 @@ body.live-scribe-on.viz-fullscreen #live-scribe{top:0;bottom:auto;height:50vh;z-
       <div class="settings-inline">
         <button class="settings-refresh" data-action="refreshLoadedModels" title="Ask the server which models are loaded" aria-label="Ask the server which models are loaded">🔄</button>
       </div>
-      <div class="settings-hint" id="ollama-loaded-status">Open settings to read what the server has loaded…</div>
-      <div class="settings-hint">Partly on the CPU means the currently loaded models do not fit entirely in video memory.</div>
+      <div class="settings-hint" id="ai-loaded-status">Open settings to read what the server has loaded…</div>
+      <div class="settings-hint">Partly on the CPU means the currently loaded models do not fit entirely in video memory. Only Ollama reports this.</div>
     </div>
     <div class="settings-row" id="box-capabilities-row" hidden>
       <label class="settings-label">This box</label>

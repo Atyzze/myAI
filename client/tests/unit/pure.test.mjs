@@ -4983,6 +4983,184 @@ eq(normalizeClipboardText('trailing   \nspace'), 'trailing\nspace',
        'export: holding the JSON whole, with its checksum');
 }
 
+// The OpenAI-compatible path (Build 147), against the shapes basalt answers with.
+{
+    const core = await import('../../src/js/ai-server-core.js');
+    const { replyOutcome, chooseReplyModel, isFallbackChoice } = await import('../../src/js/reply-core.js');
+    const sse = obj => `data: ${typeof obj === 'string' ? obj : JSON.stringify(obj)}\n\n`;
+    const chunk = (delta, extra = {}) => ({ id: 'chatcmpl-1', object: 'chat.completion.chunk', created: 1765600100,
+                                             model: 'qwen4', choices: [{ index: 0, delta, finish_reason: null, ...extra }] });
+    const kinds = events => events.map(event => event.type).join(',');
+
+    {
+        const r = core.createChatStreamReader();
+        const events = [
+            ...r.push(sse(chunk({ role: 'assistant', content: null }))),
+            ...r.push(sse(chunk({ reasoning_content: 'The user' })) + sse(chunk({ reasoning_content: ' wants a date.' }))),
+            ...r.push(sse(chunk({ content: 'Friday' })) + sse(chunk({ content: ' works.' }))),
+            ...r.push(sse(chunk({}, { finish_reason: 'stop' }))),
+            ...r.push(sse({ id: 'chatcmpl-1', object: 'chat.completion.chunk', model: 'qwen4', choices: [],
+                            usage: { prompt_tokens: 5120, completion_tokens: 31, total_tokens: 5151 } })),
+            ...r.push(sse('[DONE]')),
+            ...r.flush()
+        ];
+        eq(kinds(events), 'thinking,thinking,first-token,token,token,done',
+           'chat stream: basalt\'s reasoning_content is thinking, its content the answer, and [DONE] the end');
+        eq(events.filter(e => e.type === 'thinking').map(e => e.text).join(''), 'The user wants a date.',
+           'chat stream: the reasoning keeps its text, for the folded view');
+        eq(r.text, 'Friday works.', 'chat stream: the reply text is the content alone');
+        const done = events.at(-1);
+        ok(done.doneReason === 'stop' && done.promptTokens === 5120 && done.outputTokens === 31,
+           `chat stream: the usage chunk after the finish carries the server's real token counts (${JSON.stringify(done)})`);
+        eq(replyOutcome(done, { numCtx: 262144, numPredict: 0 }).state, 'complete',
+           'chat stream: a reply that finished on its own is complete');
+    }
+
+    {
+        const r = core.createChatStreamReader();
+        const text = ': keep-alive\n\n' + sse(chunk({ content: 'Hel' })) + ': keep-alive\n\n' + sse(chunk({ content: 'lo' }));
+        const events = [];
+        for (let i = 0; i < text.length; i += 7) events.push(...r.push(text.slice(i, i + 7)));
+        eq(r.text, 'Hello', 'chat stream: keep-alive comments are skipped, and events split anywhere across reads are joined');
+        eq(kinds([...events, ...r.flush()]), 'first-token,token,token',
+           'chat stream: a stream that stops without a finish reason or [DONE] never says it is done');
+        eq(replyOutcome(null, { numCtx: 262144, numPredict: 0 }).state, 'interrupted',
+           'chat stream: so it is stored as interrupted, never as a whole reply');
+    }
+
+    {
+        const r = core.createChatStreamReader();
+        const events = [...r.push(sse(chunk({ content: 'cut' })) + sse(chunk({}, { finish_reason: 'length' }))), ...r.flush()];
+        const done = events.at(-1);
+        ok(done.type === 'done' && done.doneReason === 'length',
+           'chat stream: a finish reason without [DONE] still ends the reply, with its reason');
+        eq(replyOutcome(done, { numCtx: 131072, numPredict: 0 }).reason, 'context',
+           'chat stream: with no output limit sent, a length stop is the server\'s context running out');
+    }
+
+    {
+        const r = core.createChatStreamReader();
+        const events = [
+            ...r.push(sse(chunk({ content: '<thi' }))),
+            ...r.push(sse(chunk({ content: 'nk>Check the calendar.</th' }))),
+            ...r.push(sse(chunk({ content: 'ink>\n\nIt is Friday.' }))),
+            ...r.push(sse(chunk({}, { finish_reason: 'stop' })) + sse('[DONE]'))
+        ];
+        eq(events.filter(e => e.type === 'thinking').map(e => e.text).join(''), 'Check the calendar.',
+           'chat stream: reasoning a model writes between leading <think> tags is thinking, even with the tags split across chunks');
+        eq(r.text, 'It is Friday.', 'chat stream: and never part of the reply');
+    }
+
+    {
+        const r = core.createChatStreamReader();
+        r.push(sse(chunk({ reasoning: 'Hmm.' })));
+        const events = r.push(sse(chunk({ content: 'Price: 3 < 4 <think> stays' })) + 'data: [DONE]\r\n\r\n');
+        eq(r.text, 'Price: 3 < 4 <think> stays', 'chat stream: an answer that does not begin with the tag is the answer, tags and all');
+        ok(events.at(-1).type === 'done', 'chat stream: CRLF line ends are read too');
+        const failing = core.createChatStreamReader();
+        const error = failing.push(sse({ error: { message: 'prompt of 300000 tokens does not fit the KV pool (262144)', type: 'invalid_request_error' } }));
+        ok(error.length === 1 && error[0].type === 'error' && /does not fit the KV pool/.test(error[0].message),
+           'chat stream: an error the server sends mid-stream is reported in its words');
+    }
+
+    {
+        const rows = core.modelRows({ object: 'list', data: [
+            { id: 'qwen4', object: 'model', status: 'loaded', context_length: 262144, meta: { n_ctx: 262144 },
+              reasoning: { supported_efforts: ['high', 'medium', 'low', 'none'] } },
+            { id: 'qwen3.8', object: 'model', status: 'unloaded', meta: { n_ctx: 131072 } },
+            { id: 'vllm-model', max_model_len: 32768 },
+            { id: 'router-model', status: { value: 'loading' } },
+            { id: 'broken', status: 'failed', reason: 'no ram' },
+            { id: 'qwen4', status: 'loaded' }
+        ] });
+        eq(rows.map(row => `${row.name}:${row.contextLength}:${row.state}`).join(' '),
+           'qwen4:262144:loaded qwen3.8:131072:unloaded vllm-model:32768:null router-model:null:loading broken:null:failed',
+           'model rows: context and load state read as basalt, llama.cpp and vLLM name them, each model once');
+        eq(rows[0].efforts.join(','), 'high,medium,low,none', 'model rows: basalt\'s reasoning tiers are read');
+        eq(rows[4].reason, 'no ram', 'model rows: a failed model says why');
+        ok(core.isModelListing({ data: [] }) && !core.isModelListing({}) && !core.isModelListing(null),
+           'model rows: an empty listing is still a listing; an object without one is not');
+        ok(core.isOllamaVersion({ version: '0.40.21' }) && !core.isOllamaVersion({}) && !core.isOllamaVersion({ error: 'not found' }),
+           'detect: only an answer that names a version is Ollama');
+        const listed = core.describeListedModel(rows[0]);
+        ok(listed.gpuPercent === null && listed.onCpu === false && listed.state === 'loaded',
+           'model rows: a listed model claims no GPU share the server did not report');
+    }
+
+    {
+        const reply = core.buildChatRequest({ model: 'qwen4', prompt: 'Summarise this.', stream: true });
+        ok(!('max_tokens' in reply) && !('reasoning_effort' in reply) && reply.stream_options.include_usage === true
+           && reply.messages[0].content === 'Summarise this.',
+           'chat request: a reply sends no output limit and leaves thinking to the model, and asks for usage');
+        const translation = core.buildChatRequest({ model: 'qwen4', prompt: 'x', stream: false, thinking: false, temperature: 0, maxTokens: 448 });
+        ok(translation.max_tokens === 448 && translation.temperature === 0 && translation.reasoning_effort === 'none'
+           && translation.chat_template_kwargs.enable_thinking === false && !('stream_options' in translation),
+           'chat request: a translation asks for a bounded answer with thinking off');
+    }
+
+    {
+        const read = core.readChatCompletion({ choices: [{ finish_reason: 'stop',
+            message: { role: 'assistant', content: '<think>Two lines.</think>\n1. Hello\n2. Bye' } }],
+            usage: { prompt_tokens: 40, completion_tokens: 9 } });
+        ok(read.text === '1. Hello\n2. Bye' && read.reasoning === 'Two lines.' && read.finishReason === 'stop',
+           'chat completion: a finished answer without its reasoning');
+        const thinkingOnly = core.readChatCompletion({ choices: [{ finish_reason: 'length',
+            message: { content: '', reasoning_content: 'Let me think about the first line' } }] });
+        ok(thinkingOnly.text === '' && thinkingOnly.reasoning.length > 0 && thinkingOnly.finishReason === 'length',
+           'chat completion: an answer that ran out while thinking is told apart from an empty one');
+        eq(core.chatGenerationTiming({ timings: { prompt_ms: 4.2, decode_ms: 21.8 } }, 900).generateMs, 26,
+           'timing: basalt\'s prompt_ms and decode_ms');
+        eq(core.chatGenerationTiming({ timings: { prompt_ms: 10, predicted_ms: 90 } }, 900).generateMs, 100,
+           'timing: llama.cpp\'s predicted_ms');
+        const wall = core.chatGenerationTiming({}, 900);
+        ok(wall.generateMs === 900 && !wall.reported && wall.loadMs === null, 'timing: without timings, the round trip, said as such');
+    }
+
+    {
+        eq(core.serverErrorText('{"error":{"message":"prompt of 300000 tokens does not fit the context of 262144","type":"invalid_request_error"}}'),
+           'prompt of 300000 tokens does not fit the context of 262144', 'refusal: OpenAI\'s error message');
+        eq(core.serverErrorText('{"error":"model \\"qwen9\\" not found, try pulling it first"}'),
+           'model "qwen9" not found, try pulling it first', 'refusal: Ollama\'s error string');
+        eq(core.serverErrorText('{"detail":"Not Found"}'), 'Not Found', 'refusal: a FastAPI detail');
+        eq(core.serverErrorText('<html><body>502 Bad Gateway</body></html>'), '', 'refusal: an HTML error page says nothing useful');
+        eq(core.serverErrorText('busy, try again'), 'busy, try again', 'refusal: plain text is kept');
+        eq(core.describeRefusal({ who: 'Reply server', status: 400, message: 'too long' }),
+           'Reply server refused the request (HTTP 400): too long', 'refusal: the server\'s words reach the person');
+        eq(core.describeRefusal({ who: 'Reply server', status: 500 }), 'Reply server request failed (HTTP 500)',
+           'refusal: without words, the status');
+    }
+
+    {
+        const at = (value, origin = 'https://myai.example') => core.normalizeAiAddress(value, { origin, fallback: '/ai' });
+        eq(at('').address, '/ai', 'address: empty is the default');
+        eq(at('/basalt/').address, '/basalt', 'address: a path on this site, without its trailing slash');
+        eq(at('https://myai.example/ollama/').address, '/ollama', 'address: a full address on this site is kept as its path');
+        const elsewhere = at('http://127.0.0.1:11434');
+        ok(elsewhere.address === '/ai' && elsewhere.valid === false,
+           'address: another site cannot be reached from the page, so it falls back and says so');
+        ok(at('//evil.example/x').valid === false, 'address: a protocol-relative address is another site');
+        eq(core.normalizeServerKind('OpenAI'), 'openai', 'kind: read case-insensitively');
+        eq(core.normalizeServerKind('vllm'), 'detect', 'kind: anything else is Detect');
+        eq(core.describeAiServer({ kind: 'openai', address: '/ai', setting: 'detect', detected: true }),
+           'OpenAI-compatible server at /ai (detected)', 'describe: what Settings shows for basalt');
+        eq(core.describeAiServer({ kind: 'ollama', address: '/ai', setting: 'ollama' }),
+           'Ollama at /ai (chosen here)', 'describe: a kind chosen in Settings');
+        ok(/No AI server answered at \/ai/.test(core.describeAiServer({ kind: 'ollama', address: '/ai', setting: 'detect', detected: false })),
+           'describe: nothing answering is said plainly');
+    }
+
+    {
+        eq(chooseReplyModel(['qwen4:latest', 'qwen3.8:27b'], 'qwen4', 'qwen4'), 'qwen4:latest',
+           'model names: Ollama\'s qwen4:latest is the qwen4 asked for');
+        eq(chooseReplyModel(['qwen4', 'qwen3.8'], 'qwen3.8:latest', 'qwen4'), 'qwen3.8',
+           'model names: a model saved under Ollama\'s spelling is found under basalt\'s alias, before the default');
+        ok(!isFallbackChoice('qwen3.8', 'qwen3.8:latest', ['qwen4', 'qwen3.8']),
+           'model names: and that is the same model, not a fallback');
+        eq(chooseReplyModel(['qwen4', 'qwen3.8'], 'qwen3.8:27b', 'qwen4'), 'qwen4',
+           'model names: a tag the server does not have falls back to the default');
+    }
+}
+
 console.log(`\n${'─'.repeat(60)}`);
 reported = true;
 if (failed === 0) {

@@ -1,4 +1,4 @@
-const VERSION     = 'v146';
+const VERSION     = 'v147';
 const SHELL_CACHE = `myai-shell-${VERSION}`;
 // From this build on, a new worker waits until a page asks it to take over (version.js). The pages
 // of earlier builds cannot ask, and expect it to take over by itself.
@@ -57,6 +57,8 @@ const SHELL = [
     './src/js/reply.js',
     './src/js/reply-core.js',
     './src/js/model-ready-core.js',
+    './src/js/ai-server.js',
+    './src/js/ai-server-core.js',
     './src/js/auto-pipeline.js',
     './src/js/live-tabs.js',
     './src/js/live-render.js',
@@ -79,7 +81,7 @@ const SHELL_URLS = new Set(SHELL.map(path => new URL(path, self.registration.sco
 const APP_PAGES = new Set(['./', './index.html'].map(path => new URL(path, self.registration.scope).pathname));
 const isAppPage = url => APP_PAGES.has(url.pathname);
 
-const API_ROUTES = ['/ollama', '/transcribe', '/capabilities'];
+const API_ROUTES = ['/ai', '/transcribe', '/capabilities'];
 const isApiRoute = pathname =>
     API_ROUTES.some(route => pathname === route || pathname.startsWith(route + '/'));
 

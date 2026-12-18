@@ -18,7 +18,7 @@ globalThis.localStorage = {
     setItem: (key, value) => { store.set(key, String(value)); },
     removeItem: key => { store.delete(key); }
 };
-store.set('set-ollama-model', 'qwen2.5:3b');
+store.set('set-ai-model', 'qwen2.5:3b');
 globalThis.window = globalThis.window || {};
 globalThis.indexedDB = globalThis.indexedDB || { open() { return {}; } };
 
@@ -31,6 +31,7 @@ let generateHangs = false;
 
 globalThis.fetch = async (url, options = {}) => {
     const target = String(url);
+    if (target.endsWith('/api/version')) return { ok: true, json: async () => ({ version: '0.40.21' }) };
     if (target.endsWith('/api/tags')) {
         tagCalls++;
         return {
@@ -60,6 +61,7 @@ globalThis.fetch = async (url, options = {}) => {
 };
 
 const { translateLines, loadedModels, forgetModelChoices, warmAiModel } = await import('../../src/js/reply.js');
+const { aiServerState, forgetAiServer } = await import('../../src/js/ai-server.js');
 const { AI_NUM_CTX } = await import('../../src/js/model-ready-core.js');
 const { buildBatchPrompt, parseBatchResponse } = await import('../../src/js/translate-core.js');
 const translationCalls = () => generateCalls.filter(call => call && call.options);
@@ -76,6 +78,8 @@ const translationCalls = () => generateCalls.filter(call => call && call.options
     const sent = translationCalls()[0];
     eq(sent.model, 'qwen2.5:3b',
        'request: and uses the same selected AI model as replies');
+    const detected = await aiServerState();
+    ok(detected.kind === 'ollama' && detected.detected, `request: Detect recognises Ollama by its /api/version (${JSON.stringify(detected)})`);
     eq(sent.stream, false, 'request: a panel wants the finished sentence');
     eq(sent.options.temperature, 0, 'request: rendering is not a creative task');
     eq(sent.options.num_ctx, AI_NUM_CTX,
@@ -107,14 +111,14 @@ const translationCalls = () => generateCalls.filter(call => call && call.options
 }
 
 {
-    localStorage.setItem('set-ollama-model', 'gemma4:31b');
+    localStorage.setItem('set-ai-model', 'gemma4:31b');
     forgetModelChoices();
     const at = translationCalls().length;
     await translateLines('x', 1);
     eq(translationCalls()[at].model, 'gemma4:31b',
        'request: changing the single AI model changes translation too');
 
-    localStorage.setItem('set-ollama-model', 'mistral:7b');
+    localStorage.setItem('set-ai-model', 'mistral:7b');
     installed = ['gemma4:31b', 'qwen2.5:3b'];
     forgetModelChoices();
     const before = translationCalls().length;
@@ -124,7 +128,7 @@ const translationCalls = () => generateCalls.filter(call => call && call.options
 }
 
 {
-    localStorage.setItem('set-ollama-model', 'gemma4:31b');
+    localStorage.setItem('set-ai-model', 'gemma4:31b');
     forgetModelChoices();
     const previous = globalThis.fetch;
     globalThis.fetch = async url => String(url).endsWith('/api/generate')
@@ -138,7 +142,7 @@ const translationCalls = () => generateCalls.filter(call => call && call.options
 }
 
 {
-    localStorage.setItem('set-ollama-model', 'gemma4:31b');
+    localStorage.setItem('set-ai-model', 'gemma4:31b');
     forgetModelChoices();
     const before = generateCalls.length;
     await warmAiModel();
@@ -190,6 +194,108 @@ const translationCalls = () => generateCalls.filter(call => call && call.options
     eq(loaded.length, 1, 'loaded: the server answers with what it has resident');
     eq(loaded[0].gpuPercent, 50, 'loaded: reported as a share of the model that is in video memory');
     ok(loaded[0].onCpu, 'loaded: so a model spilled onto the CPU is visible without a shell on the server');
+}
+
+// basalt, in the shape it answers: /api/version is not served, /v1/models lists each model with its
+// status, its context and its reasoning tiers, and a chat completion carries usage and timings.
+{
+    const basaltRows = [
+        { id: 'qwen4', object: 'model', created: 1765600000, owned_by: 'basalt', status: 'loaded',
+          context_length: 262144, meta: { n_ctx: 262144 }, running: 0, queued: 0,
+          reasoning: { supported_efforts: ['high', 'medium', 'low', 'none'] } },
+        { id: 'qwen3.8', object: 'model', created: 1765600000, owned_by: 'basalt', status: 'unloaded',
+          context_length: 131072, meta: { n_ctx: 131072 }, running: 0, queued: 0,
+          reasoning: { supported_efforts: ['high', 'none'] } }
+    ];
+    const chatCalls = [];
+    let refuseThinkingOff = false;
+    let refuseAll = '';
+    const previous = globalThis.fetch;
+    globalThis.fetch = async (url, options = {}) => {
+        const target = String(url);
+        if (target.endsWith('/api/version')) {
+            return { ok: false, status: 404, json: async () => ({ error: { message: 'Not Found' } }), text: async () => 'Not Found' };
+        }
+        if (target.endsWith('/v1/models')) return { ok: true, status: 200, json: async () => ({ object: 'list', data: basaltRows }) };
+        if (target.endsWith('/v1/chat/completions')) {
+            const body = JSON.parse(options.body);
+            chatCalls.push({ url: target, body });
+            const refusal = refuseAll || (refuseThinkingOff && body.reasoning_effort ? 'reasoning_effort none is not supported' : '');
+            if (refusal) {
+                return { ok: false, status: 400, text: async () => JSON.stringify({ error: { message: refusal, type: 'invalid_request_error' } }) };
+            }
+            const numbered = [...String(body.messages[0].content).matchAll(/^(\d+)\. (.*)$/gm)];
+            return { ok: true, status: 200, json: async () => ({
+                id: 'chatcmpl-7', object: 'chat.completion', created: 1765600100, model: body.model,
+                choices: [{ index: 0, finish_reason: 'stop',
+                            message: { role: 'assistant', content: numbered.map(m => `${m[1]}. EN ${m[2]}`).join('\n') } }],
+                usage: { prompt_tokens: 118, completion_tokens: 14, total_tokens: 132 },
+                timings: { prompt_n: 118, prompt_ms: 4.2, decode_n: 14, decode_ms: 21.8 }
+            }) };
+        }
+        throw new Error(`unexpected request to ${target}`);
+    };
+    localStorage.setItem('set-ai-model', 'qwen4');
+    forgetAiServer();
+    forgetModelChoices();
+    try {
+        const state = await aiServerState();
+        ok(state.kind === 'openai' && state.detected && state.address === '/ai',
+           `basalt: Detect finds an OpenAI-compatible server at /ai where /api/version is not served (${JSON.stringify(state)})`);
+
+        let timing = null;
+        const lines = [{ text: 'Hallo daar' }, { text: 'Tot ziens' }];
+        const reply = await translateLines(buildBatchPrompt(lines, 'English'), 2, undefined,
+                                           { onTiming: measured => { timing = measured; } });
+        eq(JSON.stringify(parseBatchResponse(reply, 2)), '["EN Hallo daar","EN Tot ziens"]',
+           'basalt: a batch goes out and comes back aligned');
+        const sent = chatCalls.at(-1);
+        eq(sent.url, '/ai/v1/chat/completions', 'basalt: translation asks the chat completions route at the AI server address');
+        ok(sent.body.model === 'qwen4' && sent.body.stream === false && sent.body.temperature === 0,
+           'basalt: with the selected model, for the finished answer, without sampling noise');
+        ok(sent.body.reasoning_effort === 'none' && sent.body.chat_template_kwargs && sent.body.chat_template_kwargs.enable_thinking === false,
+           'basalt: and with thinking off, said both ways servers read it');
+        ok(sent.body.max_tokens >= 160 * 2 && !('options' in sent.body) && !('keep_alive' in sent.body) && !('prompt' in sent.body),
+           `basalt: with room for every line, and none of Ollama's fields (${JSON.stringify(sent.body)})`);
+        ok(sent.body.messages.length === 1 && sent.body.messages[0].role === 'user' && /1\. Hallo daar/.test(sent.body.messages[0].content),
+           'basalt: the prompt is the one user message, numbered lines included');
+        ok(timing && timing.reported && timing.generateMs === 26,
+           `basalt: translation speed is read from basalt's own timings, not the round trip (${JSON.stringify(timing)})`);
+
+        refuseThinkingOff = true;
+        const before = chatCalls.length;
+        await translateLines('1. Hallo', 1);
+        const retried = chatCalls.slice(before);
+        ok(retried.length === 2 && retried[0].body.reasoning_effort === 'none' && !('reasoning_effort' in retried[1].body)
+           && !('chat_template_kwargs' in retried[1].body),
+           'basalt: a server that refuses the thinking-off fields is asked once more without them');
+        refuseThinkingOff = false;
+
+        refuseAll = 'model qwen4 is waking up';
+        let message = '';
+        try { await translateLines('1. Hallo', 1); } catch (err) { message = err.message; }
+        ok(/HTTP 400/.test(message) && /model qwen4 is waking up/.test(message),
+           `basalt: a refusal is reported with its status and in the server's own words (${message})`);
+        refuseAll = '';
+
+        const beforeWarm = chatCalls.length;
+        await warmAiModel();
+        eq(chatCalls.length, beforeWarm, 'basalt: warming a model the server reports loaded sends nothing');
+        localStorage.setItem('set-ai-model', 'qwen3.8');
+        forgetModelChoices();
+        await warmAiModel();
+        const warm = chatCalls.at(-1);
+        ok(chatCalls.length === beforeWarm + 1 && warm.body.model === 'qwen3.8' && warm.body.max_tokens === 1,
+           'basalt: a model it reports unloaded is warmed with a one-token request, which makes the server load it');
+
+        const loaded = await loadedModels();
+        ok(loaded.length === 1 && loaded[0].name === 'qwen4' && loaded[0].gpuPercent === null && !loaded[0].onCpu,
+           `basalt: "loaded on the server" lists what basalt says is loaded, without inventing a GPU share (${JSON.stringify(loaded)})`);
+    } finally {
+        globalThis.fetch = previous;
+        forgetAiServer();
+        forgetModelChoices();
+    }
 }
 
 console.log(`\n${'─'.repeat(60)}`);

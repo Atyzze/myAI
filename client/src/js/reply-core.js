@@ -214,10 +214,22 @@ export function isGenerativeModel(name) {
     return !NON_GENERATIVE.test(String(name || ''));
 }
 
+// A name without a tag and the same name with ':latest' are one model to Ollama. An
+// OpenAI-compatible server lists its own spelling (basalt's alias 'qwen4'), which is the one to send.
+const modelKey = name => {
+    const value = String(name || '').trim();
+    return value.includes(':') ? value : `${value}:latest`;
+};
+
+function spelledOtherwise(list, name) {
+    if (!name) return '';
+    return list.find(item => item !== name && modelKey(item) === modelKey(name)) || '';
+}
+
 export function isFallbackChoice(chosen, stored, available) {
     const list = (available || []).map(n => String(n || '')).filter(Boolean);
     const storedName = String(stored || '');
-    return !(storedName && list.includes(storedName)) && chosen !== storedName;
+    return !(storedName && (list.includes(storedName) || spelledOtherwise(list, storedName))) && chosen !== storedName;
 }
 
 export function chooseReplyModel(available, stored, preferred) {
@@ -230,7 +242,9 @@ export function chooseReplyModel(available, stored, preferred) {
     if (list.length === 0) return storedName || preferredName;
 
     if (storedName && list.includes(storedName)) return storedName;
+    if (spelledOtherwise(list, storedName)) return spelledOtherwise(list, storedName);
     if (preferredName && list.includes(preferredName)) return preferredName;
+    if (spelledOtherwise(list, preferredName)) return spelledOtherwise(list, preferredName);
 
     const family = preferredName.split(':')[0];
     if (family) {
