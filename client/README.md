@@ -1,6 +1,6 @@
 # myAI Voice Notes
 
-A zero-install, self-hosted voice-note PWA. The browser records and stores notes locally, sends bounded WAV windows to VTS (Voice Transcribe Server) for transcription, and can use an Ollama-compatible service for replies and translation.
+A zero-install, self-hosted voice-note PWA. The browser records and stores notes locally, sends bounded WAV windows to VTS (Voice Transcribe Server) for transcription, and uses an AI server for replies and translation: basalt, Ollama, or any server with an OpenAI-compatible API.
 
 ## Quick start
 
@@ -54,9 +54,15 @@ The 📋 button beside Start Recording begins a recording that carries the clipb
 
 An opened reply, transcript or context item can scroll by itself, for reading it aloud while recording. ▶ at the bottom right starts and pauses it; the speed button beside it opens a popup with a slider and - and + to set how many lines a minute go by. A finger or the mouse on the text holds it still, scrolling by hand moves the reading position and it carries on from there, and it stops at the end; ▶ there starts again from the top. The speed is remembered in this browser. The controls work the same in the in-page view and in a pop-up window. Live views, which follow their own growing text, have none.
 
+## AI server
+
+Replies and live translation go to one AI server, reached at a path on the app's own site: `/ai` by default, which the web server passes on to the engine (see `docs/OPERATIONS.md`). Settings › AI server takes another path, and the kind of server: **Detect** (the default), **OpenAI-compatible** (basalt, llama.cpp, vLLM, LM Studio) or **Ollama**. Detect asks `/api/version`, which only Ollama serves, and then `/v1/models`; it asks again whenever Settings opens and every ten minutes, so stopping one engine and starting the other on the same port needs nothing in the app. Settings shows which kind answered, for example "OpenAI-compatible server at /ai (detected)".
+
+With an OpenAI-compatible server the server owns the context: the app reads each model's `context_length` from `/v1/models`, fits the prompt into it, and sends no context size and no output limit with a reply. With Ollama the app chooses the context per request, as before. A server's refusal, such as a prompt with no room in its context, is shown in the server's own words.
+
 ## AI model
 
-Settings contains one AI model selector. The selected Ollama-compatible model is used for both replies and live translation. The default is `qwen3.8:27b`; a model already chosen in this browser takes precedence, and when the server does not have the chosen model the app falls back to one it does have. Build 109 intentionally removed the separate translation-model choice: one model can do both jobs, and sharing it avoids unnecessary model swaps and conflicting configuration. Since Build 119 every request also asks for the same context size, so translation, the preload and ordinary replies never make the server reload the model; only a reply whose prompt does not fit, such as one for a recording of more than about 50 minutes, asks for the larger context. Live transcription with translation boxes loads the model as it starts. Translation speed is measured from the server's own generation time and is shown in the translation box headings, never in the transcript.
+Settings contains one AI model selector, and the model list shows the context the server reports for each model. The selected model is used for both replies and live translation. The default is `qwen4`, the name basalt's alias and Ollama's tag share, so the same choice works on either engine; a model already chosen in this browser takes precedence, and when the server does not have the chosen model the app falls back to one it does have. A model chosen before Build 147 is carried over from its old setting (`set-ollama-model`) once. Build 109 intentionally removed the separate translation-model choice: one model can do both jobs, and sharing it avoids unnecessary model swaps and conflicting configuration. With Ollama, every request also asks for the same context size (since Build 119), so translation, the preload and ordinary replies never make the server reload the model; only a reply whose prompt does not fit asks for the larger context. Live transcription with translation boxes loads the model as it starts. Translation speed is measured from the server's own generation time and is shown in the translation box headings, never in the transcript.
 
 ## Storage compatibility
 

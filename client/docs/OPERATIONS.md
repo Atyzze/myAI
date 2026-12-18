@@ -6,7 +6,32 @@ Serve the repository root over HTTPS in production. `localhost` is acceptable fo
 
 ## Reverse proxy
 
-Expose VTS at `/transcribe` and the Ollama-compatible service at `/ollama`, or deliberately change the two paths in `src/js/config.js`. The service worker treats those routes as network-owned and must never cache their API responses.
+Expose VTS at `/transcribe` and the AI server at `/ai`. The page may contact only its own origin, so the AI server is always a path on the app's site; Settings › AI server takes another path (`/ollama`, say) for one browser, and `CONFIG.AI_URL` in `src/js/config.js` changes the default. The service worker treats `/ai`, `/transcribe` and `/capabilities` as network-owned and never caches their responses; it does not intercept any other path outside the app's shell either, so the `/ollama` route of an earlier build still reaches the network.
+
+Builds before 147 used `/ollama`. Keep that route next to `/ai` until no open page of an older build uses it.
+
+### basalt
+
+basalt refuses requests that carry a browser `Origin`, and answers only local host names unless the name is listed in its config (`"allowed-host": ["myai.lan"]` in the `server` section; `"*"` turns the check off). Keep basalt listening on `127.0.0.1` and let the proxy clear `Origin` and send basalt's own address as `Host`. The reply streams, so the proxy must not buffer it, and a long prompt takes a while to read. For nginx, with basalt on Ollama's old port:
+
+```nginx
+location /ai/ {
+    proxy_pass http://127.0.0.1:11434/;
+    proxy_http_version 1.1;
+    proxy_set_header Host "127.0.0.1:11434";
+    proxy_set_header Origin "";
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 900s;
+    client_max_body_size 16m;
+}
+```
+
+With Settings › AI server on Detect, the app finds out by itself whether basalt or Ollama answers there, so either engine can run on that port (one at a time when the card cannot hold both models). Caddy does the same with `handle_path /ai/* { reverse_proxy 127.0.0.1:11434 { header_up Host 127.0.0.1:11434; header_up -Origin; flush_interval -1 } }`.
+
+### Ollama
+
+Ollama needs no header changes: `location /ai/ { proxy_pass http://127.0.0.1:11434/; proxy_buffering off; proxy_read_timeout 900s; }`.
 
 ## Updates
 

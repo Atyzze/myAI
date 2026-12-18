@@ -3,7 +3,7 @@ import { calcTotalStorage, cleanupOrphanWavChunks, cleanupOrphanAudio,
          cleanupOrphanLiveTranscripts, cleanupOrphanCaptureBeats, requestPersistentStorage,
          setDatabaseBusyCheck, setDatabaseGuardListener, noteDatabaseIdle } from './db.js';
 import { describeConnectionGuard } from './db-lifecycle-core.js';
-import { CONFIG, fmtDur, getLocalIso } from './config.js';
+import { CONFIG, fmtDur, getLocalIso, migrateStoredSettings } from './config.js';
 import { buildClipboardContextItem, CLIPBOARD_CONTEXT_MAX_CHARS } from './clipboard-core.js';
 import { AppState, startRecording, stopRecording, secureRecordingNow,
          recoverIncompleteRecordings, retryFinalizeRecording, downloadRecoverableAudio, setRenderList,
@@ -28,6 +28,7 @@ import { loadBoxCapabilities } from './capabilities.js';
 import { getActiveRecordingLease, isLeaseOwnedByThisTab, subscribeRecordingLease,
          holdsRecordingLock } from './recording-lock.js';
 
+migrateStoredSettings();
 setRenderList(renderList);
 setAutoRenderList(renderList);
 setSettingsRenderList(renderList);

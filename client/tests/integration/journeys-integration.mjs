@@ -64,6 +64,7 @@ function translateLikeAModel(prompt) {
 }
 async function fakeOllama(req, res, pathname) {
     const send = body => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (pathname.endsWith('/api/version')) return send({ version: '0.40.21' });
     if (pathname.endsWith('/api/tags')) return send({ models: [{ name: ollama.model }] });
     if (pathname.endsWith('/api/ps')) return send({ models: [{ name: ollama.model, size: 100, size_vram: 100 }] });
     if (!pathname.endsWith('/api/generate')) return send({});
@@ -104,7 +105,7 @@ async function startServer() {
             res.end(JSON.stringify({ text, language, segments: [{ start: 2.1, end: 3.9, text }] }));
             return;
         }
-        if (ollama.on && pathname.includes('/ollama/')) return fakeOllama(req, res, pathname);
+        if (ollama.on && pathname.includes('/ai/')) return fakeOllama(req, res, pathname);
         if (pathname.endsWith('/transcribe') && req.method === 'POST') {
             const parts = [];
             for await (const part of req) parts.push(part);
@@ -119,9 +120,9 @@ async function startServer() {
                 : { text: 'journey', segments: [{ start: 0, end: 1, text: 'journey' }] }));
             return;
         }
-        if (pathname.includes('/ollama/')) {
+        if (pathname.includes('/ai/')) {
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ models: [] }));
+            res.end(JSON.stringify(pathname.endsWith('/api/version') ? { version: '0.40.21' } : { models: [] }));
             return;
         }
         let servingNextSchemaBuild = false;
@@ -670,7 +671,7 @@ try {
         + 'and nothing about translation speed is written into the transcript');
     ollama.on = true;
     await app.evaluate(`localStorage.setItem('set-translate-panels', '2');
-        localStorage.setItem('set-ollama-model', '${ollama.model}'); true`);
+        localStorage.setItem('set-ai-model', '${ollama.model}'); true`);
     await app.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 760, deviceScaleFactor: 1, mobile: true });
     const liveBoxes = await app.evaluate(`(async () => {
         const scribe = await import('/src/js/live-scribe.js');
@@ -746,7 +747,7 @@ try {
     const liveTranslation = { ...liveBoxes, ...liveRest };
     await app.send('Emulation.clearDeviceMetricsOverride');
     ollama.on = false;
-    await app.evaluate(`localStorage.removeItem('set-translate-panels'); localStorage.removeItem('set-ollama-model'); true`);
+    await app.evaluate(`localStorage.removeItem('set-translate-panels'); localStorage.removeItem('set-ai-model'); true`);
     const translated = liveTranslation.panels.flatMap(panel => panel.translated).filter(line => /^NL /.test(line));
     ok(liveTranslation.panels.length === 2 && translated.length >= 3,
        `two languages give two boxes and the lines are translated (${JSON.stringify(liveTranslation.panels.map(p => p.heading))}, ${translated.length} translated)`);

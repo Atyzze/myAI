@@ -1566,7 +1566,8 @@ export function wireActionDelegation() {
             case 'downloadLogs': return window.downloadLogs();
             case 'clearLogs': return window.clearLogs();
             case 'closeSettings': return window.closeSettings();
-            case 'refreshOllamaModels': return window.refreshOllamaModels();
+            case 'refreshAiServer': return window.refreshAiServer();
+            case 'refreshAiModels': return window.refreshAiModels();
             case 'refreshLoadedModels': return window.refreshLoadedModels();
             case 'downloadBackup': return window.downloadBackup();
             case 'deleteAllAudio': return window.deleteAllAudio();

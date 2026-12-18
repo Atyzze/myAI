@@ -86,13 +86,18 @@ async function handleApiRoute(req, res, pathname) {
         }));
         return true;
     }
-    if (pathname === '/ollama/api/tags' && req.method === 'GET') {
+    if (pathname === '/ai/api/version' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ version: '0.40.21' }));
+        return true;
+    }
+    if (pathname === '/ai/api/tags' && req.method === 'GET') {
         apiCalls.tags++;
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ models: ollama.installed.map(name => ({ name })) }));
         return true;
     }
-    if (pathname === '/ollama/api/ps' && req.method === 'GET') {
+    if (pathname === '/ai/api/ps' && req.method === 'GET') {
         apiCalls.ps++;
         if (ollama.psDown) { res.socket?.destroy(); return true; }
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -101,7 +106,7 @@ async function handleApiRoute(req, res, pathname) {
         }));
         return true;
     }
-    if (pathname === '/ollama/api/generate' && req.method === 'POST') {
+    if (pathname === '/ai/api/generate' && req.method === 'POST') {
         const body = (await readBody(req)).toString('utf8');
         let parsed = null;
         try { parsed = JSON.parse(body); } catch (_) { parsed = null; }
@@ -830,10 +835,12 @@ try {
         live.replyStreamAppend(4242, 'streamed ');
         live.replyStreamAppend(4242, 'answer');
         live.liveLogText(4243, 0, 'transcribed chunk', 0, 60, false);
-        const replyText = () => window.__replyWin.document.getElementById('text').textContent;
-        for (let waited = 0; waited < 3000 && replyText() !== 'streamed answer'; waited += 50) {
-            await new Promise(r => setTimeout(r, 50));
-        }
+        // Both pages are hidden under the test browser, so the pop-up gets no frames and this page's
+        // timers run about once a second: the tokens are drawn on the timer that stands in for a
+        // frame, which may be a few seconds away here. A fixed 300 ms wait failed on that alone.
+        const shown = () => window.__replyWin.document.getElementById('text').textContent
+            && window.__logWin.document.getElementById('transcript').textContent;
+        for (let waited = 0; !shown() && waited < 8000; waited += 100) await new Promise(r => setTimeout(r, 100));
         const midStream = {
             replyText:  window.__replyWin.document.getElementById('text').textContent,
             logText:    window.__logWin.document.getElementById('transcript').textContent,
@@ -991,7 +998,7 @@ try {
         localStorage.setItem('server-processing-consent-v1', '1');
         localStorage.setItem('set-auto-transcribe', 'on');
         localStorage.setItem('set-auto-reply', 'on');
-        localStorage.setItem('set-ollama-model', 'integration-model');
+        localStorage.setItem('set-ai-model', 'integration-model');
         localStorage.setItem('set-transcribe-lang', 'auto');
 
         const sampleRate = 48000;
@@ -1050,6 +1057,7 @@ try {
        'the reply asks the server to keep the model resident, so switching back is not another cold load');
 
     const replyImport = JSON.stringify(new URL('src/js/reply.js', rootUrl).href);
+    const aiServerImport = JSON.stringify(new URL('src/js/ai-server.js', rootUrl).href);
 
     ollama.installed = ['integration-model', 'other-model'];
     ollama.resident = ['other-model'];
@@ -1101,11 +1109,12 @@ try {
     apiCalls.release.length = 0;
     const stuckSwap = await appA.client.evaluate(`(async () => {
         const { CONFIG } = await import(${configImport});
-        const { ensureModelReady, forgetModelChoices } = await import(${replyImport});
+        const { forgetModelChoices } = await import(${replyImport});
+        const { ensureModelReady } = await import(${aiServerImport});
         CONFIG.MODEL_PROBE_MS = 300;
         CONFIG.MODEL_SWAP_GRACE_MS = 1200;
         forgetModelChoices();
-        const ready = await ensureModelReady('/ollama', 'integration-model', () => {});
+        const ready = await ensureModelReady('/ai', 'integration-model', () => {});
         CONFIG.MODEL_SWAP_GRACE_MS = 90000;
         return ready;
     })()`);
@@ -1118,10 +1127,11 @@ try {
     ollama.resident = ['integration-model'];
     ollama.loadAfterMs = 0;
     const warmSwitch = await appA.client.evaluate(`(async () => {
-        const { ensureModelReady, forgetModelChoices } = await import(${replyImport});
+        const { forgetModelChoices } = await import(${replyImport});
+        const { ensureModelReady } = await import(${aiServerImport});
         forgetModelChoices();
         const before = Date.now();
-        const ready = await ensureModelReady('/ollama', 'integration-model', () => {});
+        const ready = await ensureModelReady('/ai', 'integration-model', () => {});
         return { ready, elapsedMs: Date.now() - before };
     })()`);
     ok(warmSwitch.ready === true && warmSwitch.elapsedMs < 1500,
