@@ -14,6 +14,8 @@ The app keeps a log of what it does in a database of its own on the device (Buil
 
 ## Copying a recording out
 
+While the waveform or the live transcript is fullscreen (Build 147), the app reads the phone's tilt sensor to turn the view when the phone is held sideways. It listens only while a fullscreen view is showing, keeps only whether the phone is upright or on which side, and stores and sends nothing of it. An iPhone asks for permission first; refusing it only means the view does not turn.
+
 📑 on a recording (Build 146) sends nothing anywhere by itself. It puts the recording's text on the clipboard, or saves it as a ZIP, only after you choose which, and what you do with it from there is up to you. Either way it carries every context item of the recording, including replies from earlier conversations and pasted text, and your AI instructions; never the AI's thinking, and never the audio.
 
 ## Transcription boundary

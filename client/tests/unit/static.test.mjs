@@ -257,13 +257,18 @@ ok(/storeLiveTranscript/.test(blockAt(read('src/js/recorder.js'), /export async 
    'a recording recovered after a crash keeps the transcript it captured live, rather than hiding it in a field nothing reads');
 
 const mainSource = read('src/js/main.js');
-const toggle = blockAt(mainSource, /const toggleFullscreen = \(\) => \{/);
+const toggle = blockAt(mainSource, /const toggleFullscreen = view => \{/);
 ok(toggle.length > 0, 'there is a single fullscreen toggle');
-ok(/showingFs \|\| browserFs\(\)/.test(toggle),
-   'the fullscreen toggle asks what the page is actually showing, not only what the browser granted, so a request the browser ignored can still be undone');
+ok(/fullscreenAfterTap\(showing, view, browserFs\(\)\)/.test(toggle),
+   'the fullscreen toggle decides from what the page is actually showing and what the browser granted, both');
+const showFs = blockAt(mainSource, /const showFullscreen = view => \{/);
 ok(/if \(!on\) document\.dispatchEvent\(new CustomEvent\(WAVEFORM_HIDDEN_EVENT\)\);/.test(read('src/js/recorder.js'))
-   && /document\.addEventListener\(WAVEFORM_HIDDEN_EVENT, \(\) => \{\n\s*if \(showingFs \|\| browserFs\(\)\) leaveFullscreen\(\);/.test(mainSource),
+   && /document\.addEventListener\(WAVEFORM_HIDDEN_EVENT, \(\) => \{\n\s*showFullscreen\(fullscreenAfterHidden\(showing, FULLSCREEN_WAVEFORM\)\);/.test(mainSource)
+   && /if \(!view\) \{\n\s*if \(showing \|\| browserFs\(\)\) leaveFullscreen\(\);/.test(showFs),
    'when the waveform is hidden (the recording stops, capture fails or the waveform is turned off) its fullscreen view is left too, so the page is not left locked with its controls hidden');
+ok(/document\.addEventListener\(LIVE_SCRIBE_HIDDEN_EVENT, \(\) => \{\n\s*showFullscreen\(fullscreenAfterHidden\(showing, FULLSCREEN_TRANSCRIPT\)\);/.test(mainSource)
+   && /scribeFullscreen\?\.addEventListener\('click', \(\) => toggleFullscreen\(FULLSCREEN_TRANSCRIPT\)\)/.test(mainSource),
+   'the live panel\'s ⛶ toggles its own fullscreen view, which is left when the panel is hidden');
 
 const settingKeys = [...(settingsSource.match(/const ELEMENT_KEYS = \[([\s\S]*?)\];/)?.[1] || '').matchAll(/'([^']+)'/g)].map(m => m[1]);
 const configDefaults = read('src/js/config.js');
@@ -398,17 +403,18 @@ ok(/total \+= Number\(cursor\.value && cursor\.value\.bytes\)/.test(dbSource),
 ok(/'set-recording-format': 'opus'/.test(config),
    'compressed audio is what a new install records, with uncompressed left as the fallback it always was');
 const follow = blockAt(mainSource, /function followDeviceOrientation\(/);
-ok(follow.length > 0, 'there is one place that decides whether the screen may turn with the phone');
-ok(/unlock\(\)/.test(follow) && /lock\('portrait'\)/.test(follow),
-   'which both releases the orientation and puts it back, rather than only one of the two');
-const enterFs = blockAt(mainSource, /const enterFsUI = \(\) => \{/);
-const exitFs = blockAt(mainSource, /const exitFsUI = \(\) => \{/);
-ok(/followDeviceOrientation\(true\)/.test(enterFs),
-   'the maximised waveform turns with the phone, which is the one view where that helps');
-ok(/followDeviceOrientation\(false\)/.test(exitFs),
-   'and leaving it puts the ordinary interface back to portrait, which never turns');
-ok(!/followDeviceOrientation\(true\)/.test(exitFs),
-   'so rotation cannot be left switched on after the waveform is closed');
+ok(follow.length > 0, 'there is one place that decides whether a view turns with the phone');
+ok(/phoneTilt\.follow\(follow\)/.test(follow) && /lock\('portrait'\)/.test(follow) && !/unlock\(\)/.test(mainSource),
+   'which follows the phone\'s own tilt and puts the screen back to portrait afterwards, instead of unlocking a screen an installed app keeps in portrait anyway');
+const paintFs = blockAt(mainSource, /const paintFullscreen = view => \{/);
+ok(/followDeviceOrientation\(phoneTilt, !!view\)/.test(paintFs),
+   'the maximised waveform and the maximised live transcript turn with the phone, the views where that helps, and leaving them stops following the phone and puts the ordinary interface back to portrait, which never turns');
+const tiltPaint = blockAt(mainSource, /const paintTurn = \(\) => \{/);
+ok(/following \? viewTurn\(tilt\.turn, screenAngle\(\)\) : 0/.test(tiltPaint) && /removeAttribute\('data-turn'\)/.test(tiltPaint),
+   'a view is turned only while it is fullscreen, and only by what the screen has not already turned itself');
+ok(/html\[data-turn\] #visualizer\.fullscreen,\s*html\[data-turn\] body\.live-scribe-full #live-scribe\{/.test(index)
+   && /html\[data-turn\] body\.live-scribe-on\.viz-fullscreen #live-scribe\{/.test(index),
+   'both fullscreen views, and the waveform\'s split with the live panel, have a turned layout');
 
 const bootBlock = blockAt(mainSource, /window\.onload = async \(\) => \{/);
 const bootSource = bootBlock.slice(0, Math.max(0, bootBlock.indexOf('(async () => {')));
@@ -508,8 +514,9 @@ ok(/#record-controls\{display:flex;flex-wrap:nowrap;/.test(index) && !/#record-c
 ok(/\.live-scribe-info\{flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis/.test(index)
    && /<span class="live-scribe-info"><span id="live-scribe-speakers"><\/span><span id="live-scribe-languages"><\/span>/.test(index),
    'the speaker and language details in the live header share one line that shortens itself, instead of pushing the buttons off screen');
-ok(/\.live-scribe-copy\{flex-shrink:0;/.test(index) && /\.live-scribe-close\{flex-shrink:0;/.test(index),
-   'and 📋 and ✕ keep their size');
+ok(/\.live-scribe-copy\{flex-shrink:0;/.test(index) && /\.live-scribe-close\{flex-shrink:0;/.test(index)
+   && /\.live-scribe-full-btn\{flex-shrink:0;/.test(index),
+   'and 📋, ⛶ and ✕ keep their size');
 ok(/\.live-scribe-status\{flex:1 0 100%;/.test(index) && /\.live-scribe-status:empty\{display:none\}/.test(index),
    'the connection status gets a line of its own when there is something to say');
 

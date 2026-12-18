@@ -916,11 +916,11 @@ export const mutations = [
     },
     {
         id: 'MUT-FULLSCREEN-TRAP',
-        file: 'src/js/main.js',
-        from: '        if (showingFs || browserFs()) {',
-        to: '        if (browserFs()) {',
-        command: ['node', 'tests/unit/static.test.mjs'],
-        expected: /the fullscreen toggle asks what the page is actually showing/
+        file: 'src/js/fullscreen-core.js',
+        from: '    if (showing === view) return null;',
+        to: '    if (showing === view && browserFullscreen) return null;',
+        command: ['node', 'tests/unit/pure.test.mjs'],
+        expected: /the toggle asks what the page is actually showing/
     },
     {
         id: 'MUT-SAVED-TRANSCRIPT-RETRIMMED',
@@ -1352,10 +1352,10 @@ export const mutations = [
     {
         id: 'MUT-ROTATION-LEFT-ON',
         file: 'src/js/main.js',
-        from: '        followDeviceOrientation(false);\n        setVisualizerFullscreen(false);',
-        to: '        setVisualizerFullscreen(false);',
+        from: '        followDeviceOrientation(phoneTilt, !!view);',
+        to: '        if (view) followDeviceOrientation(phoneTilt, true);',
         command: ['node', 'tests/unit/static.test.mjs'],
-        expected: /puts the ordinary interface back to portrait/
+        expected: /leaving them stops following the phone and puts the ordinary interface back to portrait/
     },
     {
         id: 'MUT-STORAGE-COUNTS-TWICE',
@@ -2175,10 +2175,74 @@ export const mutations = [
     {
         id: 'MUT-FULLSCREEN-HIDDEN-IGNORED',
         file: 'src/js/main.js',
-        from: '        if (showingFs || browserFs()) leaveFullscreen();',
-        to: '        if (showingFs && browserFs()) leaveFullscreen();',
+        from: '            if (showing || browserFs()) leaveFullscreen();',
+        to: '            if (showing && browserFs()) leaveFullscreen();',
         command: ['node', 'tests/unit/static.test.mjs'],
         expected: /its fullscreen view is left too/
+    },
+    {
+        id: 'MUT-FULLSCREEN-STAYS-AFTER-STOP',
+        file: 'src/js/fullscreen-core.js',
+        from: '    if (hidden === FULLSCREEN_WAVEFORM) return null;',
+        to: '    if (hidden === FULLSCREEN_WAVEFORM && showing === FULLSCREEN_WAVEFORM) return null;',
+        command: ['node', 'tests/unit/pure.test.mjs'],
+        expected: /whatever is fullscreen is left too/
+    },
+    {
+        id: 'MUT-LIVE-FULLSCREEN-OUTLIVES-PANEL',
+        file: 'src/js/fullscreen-core.js',
+        from: '    return showing === hidden ? null : showing;',
+        to: '    return showing;',
+        command: ['node', 'tests/unit/pure.test.mjs'],
+        expected: /hiding the live panel ends its fullscreen/
+    },
+    {
+        id: 'MUT-FULLSCREEN-SWITCH-LEAVES',
+        file: 'src/js/fullscreen-core.js',
+        from: '    if (showing) return view;',
+        to: '    if (showing) return null;',
+        command: ['node', 'tests/unit/pure.test.mjs'],
+        expected: /switches to the live transcript instead of leaving fullscreen/
+    },
+    {
+        id: 'MUT-LIVE-PANEL-HIDDEN-SILENT',
+        file: 'src/js/live-scribe.js',
+        from: '    if (!show) document.dispatchEvent(new CustomEvent(LIVE_SCRIBE_HIDDEN_EVENT));\n',
+        to: '',
+        command: ['node', 'tests/unit/live-scribe.test.mjs'],
+        expected: /tells the page, so a fullscreen live transcript is left with it/
+    },
+    {
+        id: 'MUT-TILT-TURNS-WRONG-WAY',
+        file: 'src/js/fullscreen-core.js',
+        from: '    if (Math.abs(down - 90) <= TILT_REACH_DEG) return -90;',
+        to: '    if (Math.abs(down - 90) <= TILT_REACH_DEG) return 90;',
+        command: ['node', 'tests/unit/pure.test.mjs'],
+        expected: /right edge down, a quarter anticlockwise/
+    },
+    {
+        id: 'MUT-TILT-NO-SETTLE',
+        file: 'src/js/fullscreen-core.js',
+        from: '    if (turn !== tilt.pending) return { turn: tilt.turn, pending: turn, since: now };',
+        to: '    if (turn !== tilt.pending) return { turn, pending: null, since: 0 };',
+        command: ['node', 'tests/unit/pure.test.mjs'],
+        expected: /one sideways reading does not turn the view/
+    },
+    {
+        id: 'MUT-TILT-FLAT-TURNS',
+        file: 'src/js/fullscreen-core.js',
+        from: '    if (Math.hypot(towardRight, towardTop) < TILT_MIN_LEAN) return null;\n',
+        to: '',
+        command: ['node', 'tests/unit/pure.test.mjs'],
+        expected: /lying flat says nothing|lying nearly flat/
+    },
+    {
+        id: 'MUT-TILT-TURNS-TWICE',
+        file: 'src/js/fullscreen-core.js',
+        from: '    const turned = ((Number(screenAngle) || 0) % 360 + 360) % 360;',
+        to: '    const turned = 0;',
+        command: ['node', 'tests/unit/pure.test.mjs'],
+        expected: /not turned a second time/
     },
     {
         id: 'MUT-STOP-FORGETS-PREPARING-WINDOW',
