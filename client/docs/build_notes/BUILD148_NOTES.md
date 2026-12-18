@@ -40,4 +40,4 @@ Two builds were both numbered 147. The one released and running is basalt: repli
 
 Eight new mutation guards: the transcript's fullscreen outliving the panel or a Stop, ⛶ leaving instead of switching, the panel hiding silently, the turn the wrong way, a turn without waiting, a flat phone turning the view, and a screen turned twice. `MUT-FULLSCREEN-TRAP` now runs against `pure` instead of reading the source, so the ceiling of guards checked only by reading source goes down to 100; `MUT-ROTATION-LEFT-ON` and `MUT-FULLSCREEN-HIDDEN-IGNORED` follow the code they guard to its new place. Contract `LIVE-FULLSCREEN-001` is new, and `UI-ROTATION-001` and `FULLSCREEN-ENDS-WITH-WAVEFORM-001` now cover both views.
 
-GATE_RESULT
+22 suites passed (strict gate) in 13 min 26 s; slowest mutation-guards (8 min 10 s)
