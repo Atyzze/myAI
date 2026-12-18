@@ -4,6 +4,8 @@ import { chooseReplyModel, isFallbackChoice } from './reply-core.js';
 import { describeBox } from './capabilities-core.js';
 import { boxCapabilities, loadBoxCapabilities } from './capabilities.js';
 import { loadedModels, forgetModelChoices } from './reply.js';
+import { aiServer, aiServerState, forgetAiServer } from './ai-server.js';
+import { describeAiServer, normalizeAiAddress } from './ai-server-core.js';
 import { dbExec, dbUpdate, calcTotalStorage, clearAllAudioFragments, deleteAudioFragments,
          getRecordingsOlderThan, readAudio, deleteAudio, audioFragmentSummary,
          readLiveTranscript, deleteLiveTranscript, readCaptureBeats, deleteCaptureBeat } from './db.js';
@@ -33,7 +35,7 @@ let _settingsReturnFocus = null;
 
 const ELEMENT_KEYS = [
     'set-auto-transcribe', 'set-auto-reply', 'set-compact-mode',
-    'set-ai-instructions', 'set-transcribe-lang', 'set-ollama-model',
+    'set-ai-instructions', 'set-transcribe-lang', 'set-ai-model', 'set-ai-url', 'set-ai-server',
     'set-recording-format', 'set-opus-bitrate', 'set-waveform-fps',
     'set-retention-audio', 'set-retention-text', 'set-live-transcribe',
     'set-second-pass',
@@ -112,8 +114,8 @@ export function openSettings() {
     overlay.classList.add('open');
     overlay.setAttribute('aria-hidden', 'false');
     requestAnimationFrame(() => document.getElementById('settingsPanel')?.focus());
-    refreshOllamaModels();
-    refreshLoadedModels();
+    // Settings asks the address again each time it opens, so an engine swapped behind it shows here.
+    refreshAiServer();
     paintBoxCapabilities();
 }
 
@@ -141,10 +143,14 @@ function persistControl(key) {
     writeStored(key, value);
 }
 
+const aiServerSettings = () => `${getSetting('set-ai-server')}|${getSetting('set-ai-url')}`;
+
 export function closeSettings() {
-    const modelBefore = getSetting('set-ollama-model');
+    const serverBefore = aiServerSettings();
+    const modelBefore = getSetting('set-ai-model');
     persistEditedHere();
-    if (getSetting('set-ollama-model') !== modelBefore) forgetModelChoices();
+    if (aiServerSettings() !== serverBefore) { forgetAiServer(); forgetModelChoices(); }
+    else if (getSetting('set-ai-model') !== modelBefore) forgetModelChoices();
     const overlay = document.getElementById('settingsOverlay');
     overlay.classList.remove('open');
     overlay.setAttribute('aria-hidden', 'true');
@@ -173,11 +179,17 @@ export function wireSettingsPersistence() {
                 });
                 return;
             }
+            if (k === 'set-ai-url') {
+                refreshAiServer({ note: applyAiAddress(el) });
+                paintDependentRows();
+                return;
+            }
             persistControl(k);
-            if (k === 'set-ollama-model') {
+            if (k === 'set-ai-model') {
                 forgetModelChoices();
                 refreshLoadedModels();
             }
+            if (k === 'set-ai-server') refreshAiServer();
             if (k === 'set-compact-mode') { applyCompactMode(); _renderList(); }
             if (k === 'set-waveform-fps') applyWaveformRate();
             if (k === 'set-speaker-detection' && controlValue(el) === 'on' && !confirmSpeakerDetection()) {
@@ -202,13 +214,45 @@ export function wireSettingsPersistence() {
     });
 }
 
-async function refreshOllamaModels() {
-    const sel      = document.getElementById('set-ollama-model');
-    const statusEl = document.getElementById('ollama-model-status');
+// The address is a path on the app's own site: the page may contact nothing else. A full address on
+// this site is kept as its path; another site falls back to the default and says why.
+function applyAiAddress(el) {
+    const typed = String(controlValue(el) || '').trim();
+    const origin = typeof location !== 'undefined' && location ? location.origin : '';
+    const { address, valid } = normalizeAiAddress(typed, { origin, fallback: CONFIG.AI_URL });
+    showControlValue(el, address);
+    writeStored('set-ai-url', address);
+    return valid ? '' : `${typed} is not on this site, and the page can reach only its own site, so ${address} is used. `;
+}
+
+// Which server answers, then its models and what it has loaded. Each asks the same detection, so the
+// address is asked once however many rows want to know.
+async function refreshAiServer({ note = '' } = {}) {
+    const el = document.getElementById('ai-server-status');
+    forgetAiServer();
+    forgetModelChoices();
+    if (el) el.textContent = `${note}Asking the AI server what it is…`;
+    const models = refreshAiModels();
+    const loaded = refreshLoadedModels();
+    try {
+        const state = await aiServerState();
+        if (el) el.textContent = `${note}${describeAiServer(state)}`;
+    } catch (e) {
+        if (el) el.textContent = `${note}Could not reach the AI server (${e.message}).`;
+    }
+    await Promise.allSettled([models, loaded]);
+}
+
+function modelOptionLabel(item) {
+    return item.contextLength ? `${item.name} · ${item.contextLength.toLocaleString('en-US')} tokens` : item.name;
+}
+
+async function refreshAiModels() {
+    const sel      = document.getElementById('set-ai-model');
+    const statusEl = document.getElementById('ai-model-status');
     if (!sel) return;
 
-    const base   = CONFIG.OLLAMA_URL.replace(/\/+$/, '');
-    const stored = getSetting('set-ollama-model');
+    const stored = getSetting('set-ai-model');
     if (!sel.options.length) {
         sel.innerHTML = `<option value="${escapeAttr(stored)}">${escapeHtml(stored)}</option>`;
         sel.value = stored;
@@ -216,25 +260,27 @@ async function refreshOllamaModels() {
     if (statusEl) statusEl.textContent = 'Loading models…';
 
     try {
-        const res = await fetch(`${base}/api/tags`, { method: 'GET' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data   = await res.json();
-        const models = (data.models || []).map(m => m.name).filter(Boolean);
+        const server = await aiServer();
+        const listed = await server.models();
+        const models = listed.map(item => item.name);
         if (models.length === 0) throw new Error('no models installed');
 
-        sel.innerHTML = models
-            .map(n => `<option value="${escapeAttr(n)}">${escapeHtml(n)}</option>`)
+        sel.innerHTML = listed
+            .map(item => `<option value="${escapeAttr(item.name)}">${escapeHtml(modelOptionLabel(item))}</option>`)
             .join('');
-        const chosen = chooseReplyModel(models, stored, SETTINGS_DEFAULTS['set-ollama-model']);
+        const chosen = chooseReplyModel(models, stored, SETTINGS_DEFAULTS['set-ai-model']);
         sel.value = chosen;
-        const replacingDefault = stored === SETTINGS_DEFAULTS['set-ollama-model'];
-        if (chosen !== stored && (replacingDefault || !isFallbackChoice(chosen, stored, models))) {
-            writeStored('set-ollama-model', chosen);
+        const replacingDefault = stored === SETTINGS_DEFAULTS['set-ai-model'];
+        const fallback = isFallbackChoice(chosen, stored, models);
+        if (chosen !== stored && (replacingDefault || !fallback)) {
+            writeStored('set-ai-model', chosen);
         }
+        const context = (listed.find(item => item.name === chosen) || {}).contextLength;
         if (statusEl) {
-            statusEl.textContent = chosen === stored
-                ? `${models.length} model(s) available`
-                : `${models.length} model(s) available - ${stored} is not installed, using ${chosen}`;
+            statusEl.textContent = (fallback
+                ? `${models.length} model(s) available - ${stored} is not installed, using ${chosen}`
+                : `${models.length} model(s) available`)
+                + (context ? `; the server gives ${chosen} a context of ${context.toLocaleString('en-US')} tokens` : '');
         }
     } catch (e) {
         sel.innerHTML = `<option value="${escapeAttr(stored)}">${escapeHtml(stored)} (saved)</option>`;
@@ -243,16 +289,22 @@ async function refreshOllamaModels() {
     }
 }
 
+const LOAD_STATE_WORDS = { loading: 'loading', unloaded: 'not loaded', failed: 'failed to load' };
 
 async function refreshLoadedModels() {
-    const el = document.getElementById('ollama-loaded-status');
+    const el = document.getElementById('ai-loaded-status');
     if (!el) return;
     el.textContent = 'Asking the server what it has loaded…';
     try {
         const loaded = await loadedModels();
         if (!loaded.length) { el.textContent = 'The server has no model loaded right now.'; return; }
+        if (loaded.every(item => item.state === 'unknown')) {
+            el.textContent = `The server does not say which models are loaded. It serves ${loaded.map(item => item.name).join(', ')}.`;
+            return;
+        }
         el.textContent = loaded.map(item => {
             const size = item.sizeBytes ? ` ${fmtBytes(item.sizeBytes)}` : '';
+            if (LOAD_STATE_WORDS[item.state]) return `${item.name} - ${LOAD_STATE_WORDS[item.state]}`;
             if (item.gpuPercent === null) return `${item.name}${size}`;
             return item.onCpu
                 ? `${item.name}${size} - ${item.gpuPercent}% on GPU, the rest on CPU`
@@ -1084,7 +1136,8 @@ async function scrollToRecording(identifier) {
 
 export function exposeSettingsGlobals() {
     window.closeSettings       = closeSettings;
-    window.refreshOllamaModels = refreshOllamaModels;
+    window.refreshAiServer     = refreshAiServer;
+    window.refreshAiModels     = refreshAiModels;
     window.refreshLoadedModels = refreshLoadedModels;
     window.deleteAllAudio      = deleteAllAudio;
     window.deleteAllText       = deleteAllText;

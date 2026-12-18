@@ -14,7 +14,7 @@ The app keeps a log of what it does in a database of its own on the device (Buil
 
 ## Copying a recording out
 
-While the waveform or the live transcript is fullscreen (Build 147), the app reads the phone's tilt sensor to turn the view when the phone is held sideways. It listens only while a fullscreen view is showing, keeps only whether the phone is upright or on which side, and stores and sends nothing of it. An iPhone asks for permission first; refusing it only means the view does not turn.
+While the waveform or the live transcript is fullscreen (Build 148), the app reads the phone's tilt sensor to turn the view when the phone is held sideways. It listens only while a fullscreen view is showing, keeps only whether the phone is upright or on which side, and stores and sends nothing of it. An iPhone asks for permission first; refusing it only means the view does not turn.
 
 📑 on a recording (Build 146) sends nothing anywhere by itself. It puts the recording's text on the clipboard, or saves it as a ZIP, only after you choose which, and what you do with it from there is up to you. Either way it carries every context item of the recording, including replies from earlier conversations and pasted text, and your AI instructions; never the AI's thinking, and never the audio.
 
@@ -32,7 +32,7 @@ A live transcript or reply opened in a window of its own is drawn into that wind
 
 ## Reply/translation boundary
 
-Replies and translation use the configured Ollama-compatible route and the same selected AI model. Text sent to that service follows that service's own deployment/storage policy; myAI cannot turn a separately configured model server into an ephemeral service.
+Replies and translation use the AI server route configured in Settings (`/ai` by default, a path on the app's own site) and the same selected AI model, whether that server is basalt, Ollama or another OpenAI-compatible server. Text sent to that service follows that service's own deployment/storage policy; myAI cannot turn a separately configured model server into an ephemeral service. Detecting which kind of server answers sends no text: it asks `/api/version` and `/v1/models` only.
 
 ## Local deletion
 

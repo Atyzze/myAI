@@ -2302,6 +2302,26 @@
         "MUT-FULLSCREEN-SWITCH-LEAVES",
         "MUT-LIVE-PANEL-HIDDEN-SILENT"
       ]
+    },
+    {
+      "id": "AI-SERVER-001",
+      "title": "Replies and translation work with an OpenAI-compatible server such as basalt and with Ollama, chosen in Settings or detected",
+      "suites": [
+        "pure",
+        "translate-request",
+        "app-behaviour"
+      ],
+      "mutationGuards": [
+        "MUT-CHAT-REASONING-AS-REPLY",
+        "MUT-CHAT-DONE-WITHOUT-FINISH",
+        "MUT-CHAT-USAGE-IGNORED",
+        "MUT-THINK-TAG-IN-REPLY",
+        "MUT-OPENAI-REPLY-OUTPUT-LIMIT",
+        "MUT-OPENAI-CONTEXT-IGNORED",
+        "MUT-DETECT-SKIPS-VERSION",
+        "MUT-REFUSAL-WORDS-DROPPED",
+        "MUT-AI-MODEL-NOT-MIGRATED"
+      ]
     }
   ],
   "untestedModules": []

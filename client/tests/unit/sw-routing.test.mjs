@@ -201,8 +201,12 @@ function dispatchFetch({ url, method = 'GET', mode = 'cors' }) {
     return { responsePromise, background };
 }
 
+ok(dispatchFetch({ url: 'https://app.test/ai/v1/models' }).responsePromise === null,
+   'AI server GET route is not intercepted or cached');
+ok(dispatchFetch({ url: 'https://app.test/ai/api/version' }).responsePromise === null,
+   'and neither is the question Detect asks it');
 ok(dispatchFetch({ url: 'https://app.test/ollama/api/tags' }).responsePromise === null,
-   'Ollama GET route is not intercepted or cached');
+   'the route pages of older builds use for Ollama still reaches the network');
 ok(dispatchFetch({ url: 'https://app.test/transcribe/status' }).responsePromise === null,
    'transcription GET route is not intercepted or cached');
 
@@ -210,8 +214,10 @@ ok(dispatchFetch({ url: 'https://app.test/transcribe' }).responsePromise === nul
    'the exact transcription route is not intercepted or cached');
 ok(dispatchFetch({ url: 'https://app.test/transcribe', mode: 'navigate' }).responsePromise === null,
    'a navigation to the exact transcription route is left to the network');
-ok(dispatchFetch({ url: 'https://app.test/ollama' }).responsePromise === null,
-   'the exact Ollama route is not intercepted or cached');
+ok(dispatchFetch({ url: 'https://app.test/ai' }).responsePromise === null,
+   'the exact AI server route is not intercepted or cached');
+ok(dispatchFetch({ url: 'https://app.test/ai', mode: 'navigate' }).responsePromise === null,
+   'and a navigation to it is left to the network');
 ok(dispatchFetch({ url: 'https://app.test/docs/PRIVACY.md', mode: 'navigate' }).responsePromise === null,
    'a navigation to another page of the origin, such as a document served beside the app, is left to the network '
    + 'instead of being answered with a copy of the app that cannot find its modules there');
