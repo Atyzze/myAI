@@ -273,11 +273,14 @@ export class SyncEngine {
         let pushed = 0;
         let inARow = 0;
         for (const queued of queue) {
-            const outbox = await this.store.listOutbox();
-            const op = outbox.find(o => o.id === queued.id);
-            if (!op) continue;
-            // The second half of a move: the event leaves its old calendar once the new one has it.
-            if (op.after && outbox.some(o => o.href === op.after && o.type === 'put')) continue;
+            let op = queued;
+            if (op.after) {
+                // The second half of a move: the event leaves its old calendar once the new one has
+                // it, and stays when that would not take it (then this change is gone by now).
+                const outbox = await this.store.listOutbox();
+                op = outbox.find(o => o.id === queued.id);
+                if (!op || outbox.some(o => o.href === op.after && o.type === 'put')) continue;
+            }
             try {
                 await this.pushOne(op, changes, 0);
                 this.failures.delete(op.id);

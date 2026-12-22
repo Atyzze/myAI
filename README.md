@@ -149,6 +149,7 @@ services.myai.backup.target = "/mnt/backup";   # chown myai-backup; touch .myai-
 - The app records in your browser. Audio goes to VTS, which holds it in RAM only, refuses to persist anything, and keeps it out of swap; nginx is configured so request bodies never touch disk either.
 - The only ways in are Tailscale (who may connect is your tailnet's access control) and, optionally, the local network for the apps themselves. `/output/`, `/feeds/` and SSH are tailnet only.
 - Calendars are reached only with an account's name and password, and each account sees only its own; `input/calendar/` is readable by the calendar server and the backup alone.
+- The AI model is reached at `/ai/` on the app's own address, and only for what the app asks, from the app's own pages: nobody on the network can pull, change or delete models. Models are downloaded at an exact version (`box/myai_probe.py`), and the transcription server, which runs them on what you say, can reach nothing but the box itself.
 - Pipelines, feeds, email and backups each run as their own user with their own single writable folder. That is the compartment model: an AI processor can be given exactly the inputs it needs and nothing else, and backups never involve an AI at all.
 
 ## Develop

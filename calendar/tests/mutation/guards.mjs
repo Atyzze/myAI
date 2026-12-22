@@ -190,8 +190,8 @@ export const guards = [
     {
         id: 'MUT-MOVED-EVENT-DELETED-FIRST',
         file: 'src/js/sync.js',
-        from: "            if (op.after && outbox.some(o => o.href === op.after && o.type === 'put')) continue;",
-        to: '            void outbox;',
+        from: "                if (!op || outbox.some(o => o.href === op.after && o.type === 'put')) continue;",
+        to: '                if (!op) continue;',
         command: ['node', 'tests/unit/sync-fake.test.mjs'],
         expected: /is not deleted from the old one before the new one has it/
     },
