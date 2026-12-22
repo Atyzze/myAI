@@ -1,4 +1,4 @@
-const VERSION     = 'v1';
+const VERSION     = 'v2';
 const SHELL_CACHE = `myai-calendar-shell-${VERSION}`;
 
 // The app's own files, kept so it opens without a connection. The calendar itself is never cached

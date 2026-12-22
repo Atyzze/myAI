@@ -34,4 +34,4 @@ only the model stood in for, and leaves in the middle of a request and sends
 more than it takes. The installer's pins are held against the box's in
 `box/tests/test_box_modules.py`.
 
-GATE_RESULT
+108 tests passed

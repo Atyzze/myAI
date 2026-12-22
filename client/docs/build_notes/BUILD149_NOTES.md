@@ -17,4 +17,4 @@ The box (`nix/module.nix`) now serves `/ai/`, where this app has looked for its 
 - `storage-paths`: the real `startRecording` over stand-ins for the browser's audio: a track muted from the start is reported while recording and the recording is marked incomplete; the next one, with the microphone on, is not.
 - One new mutation guard, `MUT-CAPTURE-MUTED-AT-START-FORGOTTEN`, under `CAPTURE-HEALTH-001`.
 
-GATE_RESULT
+22 suites passed (strict gate) in 12 min 35 s; slowest mutation-guards (7 min 23 s)

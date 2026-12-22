@@ -27,4 +27,4 @@ Pipelines could read everyone's calendars: they and the backup shared the group 
 
 `series-edit` 51 assertions (was 30), `sync-fake` 64 (was 27), `browser-calendar` 58 (was 45): the browser journey now changes a changed occurrence with "this and following", moves a weekly event once, saves an editor that was open during another device's change and downloads the other version, and gets back an event written for a calendar that was removed meanwhile. Nine new mutation guards.
 
-GATE_RESULT
+9 suites passed (strict gate) in 1 min 20 s; slowest mutation (37 s)
