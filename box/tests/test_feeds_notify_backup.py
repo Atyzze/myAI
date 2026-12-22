@@ -235,9 +235,13 @@ class BackupTests(unittest.TestCase):
         album.mkdir()
         (album / "one.wav").write_text("1")
         album.chmod(0o555)
-        for folder, _, files in os.walk(self.td.name):
-            if os.getuid() == 0:
+        if os.getuid() == 0:
+            for folder, _, _ in os.walk(self.td.name):
                 os.chown(folder, 65534, 65534)
+            reaches = (f"import os; os.setgid(65534); os.setuid(65534); "
+                       f"open({backup.__file__!r}).close(); os.listdir({str(self.root)!r})")
+            if subprocess.run([sys.executable, "-c", reaches], capture_output=True).returncode:
+                self.skipTest("run as root in a folder other users cannot reach")
         result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("LEFT ['2026-11-05T030000Z']", result.stdout, "the old snapshot and the leftovers are gone")
