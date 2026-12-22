@@ -1397,7 +1397,7 @@ def verify(name: str, port: int, *, host: str | None = None, require_service: bo
 
 AUDITABLE_SERVER_ENV_KEYS = {
     "HOST", "PORT", "DEVICE", "COMPUTE_TYPE", "CPU_THREADS", "MODEL_WORKERS",
-    "MAX_BODY_MB", "DIARIZE", "EMBED_MIN_SEC", "LOG_CLIENT_IP",
+    "MAX_BODY_MB", "MAX_REQUESTS", "DIARIZE", "EMBED_MIN_SEC", "LOG_CLIENT_IP",
     "TRUST_PROXY_HEADERS", "TLS_ENABLED", "TLS_CERT", "TLS_KEY", "RAM_TMP_DIR",
 }
 

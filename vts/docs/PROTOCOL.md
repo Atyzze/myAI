@@ -49,6 +49,14 @@ strictly:
 The default body cap is 8 MiB (`MAX_BODY_MB`). Oversized bodies are refused while
 streaming; they are not accepted and then spilled to a temporary file.
 
+At most 32 requests (`MAX_REQUESTS`) are worked on or wait for the model at one
+time. One more is answered `503` with `Retry-After: 2`: send fewer at once and
+try that one again.
+
+A client that closes the connection has given up its request: the model stops
+after the segment it is on, or does not begin, and goes on with the next one.
+There is nothing to cancel by hand.
+
 Successful response shape:
 
     {
