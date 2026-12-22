@@ -9,10 +9,10 @@ client/   the browser app (PWA): recording, live transcript, up to 4 live transl
           boxes, speaker numbers, replies through basalt, Ollama or any OpenAI-compatible AI server,
           hands-free auto-scroll of opened texts, a system log, 📑 to copy or download a recording's whole
           text for another AI, a fullscreen waveform and live transcript that turn sideways with the phone;
-          updates only on your tap. Build 148.
+          updates only on your tap. Build 149.
 calendar/ the calendar app (PWA): month, week, day and list, repeats, reminders, places,
-          the same on every device and offline; the calendar itself lives on the box (CalDAV). Build 1.
-vts/      VTS, the in-memory Whisper transcription server. Build 23.
+          the same on every device and offline; the calendar itself lives on the box (CalDAV). Build 2.
+vts/      VTS, the in-memory Whisper transcription server. Build 24.
 box/      what makes a box: hardware probe, model fetcher, pipeline runner, feeds,
           email notifier, backup loop, calendar accounts, status screen. Python standard library only.
 nix/      the NixOS module and the box definition.
