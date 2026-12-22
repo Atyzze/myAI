@@ -138,7 +138,7 @@ services.myai.email = {
 
 ## Backups
 
-A plain rsync loop with no AI in it: dated snapshots of `input/` and `output/` (plus the app's manifest and pipeline definitions), unchanged files hard-linked to the previous snapshot, old ones pruned. The target must contain a file `.myai-backup-target`, so an unmounted backup disk is a loud failure instead of a silent copy onto the system disk. Every run is an event, and a weekly report says how many backups succeeded; with email on, you hear about it when they stop.
+A plain rsync loop with no AI in it: dated snapshots of `input/` and `output/` (plus the app's manifest and pipeline definitions), unchanged files hard-linked to the previous snapshot, old ones pruned. The target must contain a file `.myai-backup-target`, so an unmounted backup disk is a loud failure instead of a silent copy onto the system disk. A file that cannot be read does not cost the rest its backup: the snapshot is kept, lists what is missing in `INCOMPLETE.txt`, and the run counts as failed. Every run is an event, and a weekly report says how many backups succeeded; with email on, you hear about it when they stop.
 
 ```nix
 services.myai.backup.target = "/mnt/backup";   # chown myai-backup; touch .myai-backup-target
