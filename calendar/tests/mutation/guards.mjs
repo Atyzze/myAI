@@ -162,5 +162,77 @@ export const guards = [
         to: '        if (false) return null;',
         command: ['node', 'tests/integration/sync-radicale.mjs'],
         expected: /an event made and deleted offline leaves nothing to send/
+    },
+    {
+        id: 'MUT-HALF-A-LIST-IS-A-LIST',
+        file: 'src/js/caldav.js',
+        from: '        if (!whole || !doc ||',
+        to: '        if (!doc ||',
+        command: ['node', 'tests/unit/sync-fake.test.mjs'],
+        expected: /an answer cut short by something in between is not taken as the whole list/
+    },
+    {
+        id: 'MUT-BROKEN-ANSWER-IS-EMPTY',
+        file: 'src/js/caldav.js',
+        from: '            text = await readBody(response, stillComing);',
+        to: "            text = await readBody(response, stillComing).catch(() => '<multistatus xmlns=\"DAV:\"/>');",
+        command: ['node', 'tests/unit/sync-fake.test.mjs'],
+        expected: /is a lost connection, not an empty calendar/
+    },
+    {
+        id: 'MUT-ONE-FAILURE-STOPS-ALL',
+        file: 'src/js/sync.js',
+        from: "                if (!(err instanceof DavError) || err.kind !== 'server') throw err;\n                this.failures",
+        to: '                throw err;\n                this.failures',
+        command: ['node', 'tests/unit/sync-fake.test.mjs'],
+        expected: /answers with 500 does not keep the others from being sent/
+    },
+    {
+        id: 'MUT-MOVED-EVENT-DELETED-FIRST',
+        file: 'src/js/sync.js',
+        from: "                if (!op || outbox.some(o => o.href === op.after && o.type === 'put')) continue;",
+        to: '                if (!op) continue;',
+        command: ['node', 'tests/unit/sync-fake.test.mjs'],
+        expected: /is not deleted from the old one before the new one has it/
+    },
+    {
+        id: 'MUT-REFUSED-CHANGE-LOST',
+        file: 'src/js/sync.js',
+        from: "            if (latest.type === 'put' && latest.data) {",
+        to: '            if (false) {',
+        command: ['node', 'tests/unit/sync-fake.test.mjs'],
+        expected: /changes the server refuses are kept on the device/
+    },
+    {
+        id: 'MUT-OVERWRITTEN-UNSEEN',
+        file: 'src/js/sync.js',
+        from: '        if (!op.sentMark || op.sentMark !== versionMark(server.data)) {',
+        to: '        if (false) {',
+        command: ['node', 'tests/unit/sync-fake.test.mjs'],
+        expected: /listed with its text, not overwritten unseen/
+    },
+    {
+        id: 'MUT-OPEN-EDITOR-OVERWRITES',
+        file: 'src/js/sync.js',
+        from: '        if (!base || !existing || existing.data === base.data) return;',
+        to: '        return;',
+        command: ['node', 'tests/unit/sync-fake.test.mjs'],
+        expected: /an editor that was open while another device changed the event is kept, and the other version is listed/
+    },
+    {
+        id: 'MUT-CHANGED-OCCURRENCE-DOES-NOT-REPEAT',
+        file: 'src/js/event-model.js',
+        from: '        const fields = repeatFields(getProp(series.master, \'RRULE\'), seriesTiming);',
+        to: '        const fields = vevent === series.master ? repeatFields(getProp(series.master, \'RRULE\'), seriesTiming) : { repeat: null, repeatCustom: null };',
+        command: ['node', 'tests/unit/series-edit.test.mjs'],
+        expected: /keeps the rest of the series/
+    },
+    {
+        id: 'MUT-RENAME-REWRITES-THE-RULE',
+        file: 'src/js/event-model.js',
+        from: '        if (untouched && !startChanged) {',
+        to: '        if (false) {',
+        command: ['node', 'tests/unit/series-edit.test.mjs'],
+        expected: /written back as it was/
     }
 ];

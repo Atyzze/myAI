@@ -5,7 +5,8 @@
 #                                                  │     /             the PWA
 #                                                  │     /capabilities what this box can take
 #                                                  │     /transcribe   ─https▶ VTS 127.0.0.1:4444
-#                                                  │     /ollama/      ─http─▶ Ollama 127.0.0.1:11434
+#                                                  │     /ai/          ─http─▶ Ollama 127.0.0.1:11434
+#                                                  │                   (/ollama/ for older open pages)
 #                                                  │     /calendar/    the calendar app
 #                                                  │     /dav/         ─http─▶ Radicale 127.0.0.1:5232
 #
@@ -15,7 +16,9 @@
 # At boot myai-probe measures the hardware and writes /run/myai/*: the Whisper
 # model/device for VTS, the Ollama backend, the models to fetch, and the limits
 # the browser reads. myai-models fetches what is missing. Nothing listens on a
-# public interface except nginx on the LAN (optional) and Tailscale.
+# public interface except nginx on the LAN (optional) and Tailscale. Anyone who
+# can reach either may use the AI model through /ai/, as the app does; pulling,
+# changing and deleting models is for the box itself.
 #
 # Data lives in three folders (folders.nix): app/ (what runs, written only by
 # the update manager), input/ (files come in) and output/ (each pipeline writes
@@ -130,8 +133,20 @@ let
       add_header Cache-Control "no-store" always;
     '';
     # Ollama refuses browser origins and unknown Host headers by design; the
-    # browser talks to nginx, and nginx talks to Ollama as a local client.
-    "/ollama/".extraConfig = ''
+    # browser talks to nginx, and nginx talks to Ollama as a local client. That
+    # makes nginx the one that decides what may be asked: only what the app uses
+    # (client/src/js/ai-server.js), so nobody on the network can pull, create or
+    # delete models, and only from the app's own pages, so a website open on some
+    # device here cannot use the model either.
+    # /ai/ is where the app looks; pages of builds before 147 still ask /ollama/.
+    "~ ^/(?:ai|ollama)/(api/(?:version|tags|ps|show|generate)|v1/(?:models|chat/completions))$".extraConfig = ''
+      # Compared as text: a pattern here would clear the $1 used below.
+      if ($http_sec_fetch_site = "cross-site") {
+        return 403;
+      }
+      if ($http_sec_fetch_site = "same-site") {
+        return 403;
+      }
       client_max_body_size 16m;
       client_body_buffer_size 16m;
       proxy_http_version 1.1;
@@ -142,7 +157,7 @@ let
       proxy_send_timeout 900s;
       proxy_set_header Host "localhost:11434";
       proxy_set_header Origin "";
-      proxy_pass http://127.0.0.1:11434/;
+      proxy_pass http://127.0.0.1:11434/$1$is_args$args;
       add_header Cache-Control "no-store" always;
     '';
   };
@@ -524,6 +539,11 @@ in
           "AF_INET"
           "AF_INET6"
         ];
+        # nginx and the pipelines on this machine are its only callers, and it
+        # calls nobody: what people say has no way out, not through a model's
+        # own code either.
+        IPAddressDeny = "any";
+        IPAddressAllow = "localhost";
       };
     };
 

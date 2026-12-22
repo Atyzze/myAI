@@ -210,6 +210,12 @@ to make debugging easier.
 This refreshes dependencies according to the checked-in pins and rewrites the
 systemd unit. Existing downloaded models are retained by default.
 
+Each build names the exact version (commit) of the models it installs, in
+`PINNED_REVISIONS` in `install.py`. `WHISPER_MODEL_REPO`, `WHISPER_MODEL_REVISION`,
+`EMBED_MODEL_REPO` and `EMBED_MODEL_REVISION` choose others; a repository without
+a version given means its newest one. A speaker model can carry code, so only
+name a repository you trust.
+
 To resolve/download the configured model revisions again:
 
     python3 install.py update --refresh-models

@@ -218,6 +218,7 @@ rec {
       pkgs.nodejs
       pkgs.rsync
       pkgs.ffmpeg-headless
+      pkgs.nginx
     ];
     # The calendar's sync tests run against this box's own Radicale build.
     MYAI_RADICALE_PYTHON = "${calendarPython.withPackages (ps: [ (ps.toPythonModule radicale) ])}/bin/python";

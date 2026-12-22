@@ -48,6 +48,15 @@ A change made on the device is written to its copy at once and queued in the out
    just that with `calendar-multiget`, 40 at a time. Events with a change still in the outbox are
    left alone until it is sent.
 
+An answer counts once all of it is here. A connection that breaks off, or a list without its end, is
+a failed request and never a shorter list: read as one, it would say that everything it leaves out
+is gone. The time limit (30 s) is how long nothing may arrive, not how long the whole answer takes.
+
+A change the server fails on (a `500` for that event) stays in the outbox and the sync goes on with
+the others and with what is new; it is tried again with every sync, after those that have not
+failed, and listed while it waits. After three failures in a row the rest wait for the next sync. A
+calendar that cannot be read does not keep the others from being read either.
+
 One sync runs at a time in a tab, and one tab syncs at a time (Web Locks); tabs tell each other
 what changed (BroadcastChannel). The app syncs on start, a moment after every change, every minute
 while visible, every five minutes while hidden, when the connection returns, and on "sync". After
@@ -57,15 +66,23 @@ a failure it waits 15 s, then twice as long each time, up to 5 minutes.
 
 - **The same event changed on two devices**: the second to arrive gets `412`. The engine fetches
   the server's version and compares its `LAST-MODIFIED` with the time of the local edit: the later
-  one wins, on both devices. The one that lost is listed under Settings → Recent sync problems,
-  by its title.
+  one wins, on both devices. The one that lost is listed under Settings → Recent sync problems, on
+  the device that found out, with its text to download (importing it puts it back). Only a version
+  this device sent itself, whose answer was lost, is not listed (it is known by its `SEQUENCE` and
+  `LAST-MODIFIED`, noted with the change when it is sent).
+- **Changed elsewhere while its editor was open here**: the editor's form is written onto the
+  version that is here by then, so what else changed in the event stays; the version it replaces is
+  listed the same way.
 - **Changed here, deleted elsewhere**: the change is kept, the event is created again (whether the
   server answers `404` or `412`).
 - **Deleted here, changed elsewhere later**: the change is kept.
 - **A create whose answer was lost** (the connection dropped after the server stored it): the next
   sync finds the same event there and takes it as sent, without writing it again.
-- **A change the server refuses** (bad data, a read-only calendar): dropped, noted, and the
-  server's version fetched again. The sync goes on.
+- **A change the server refuses** (bad data, a read-only calendar, a calendar removed on another
+  device): it leaves the outbox and is noted, the server's version is fetched again, and what was
+  written is kept on the device as a copy to put back or download. The sync goes on.
+- **An event moved to another calendar** is a create there and a delete here; the delete waits until
+  the server has the new one, and is called off when the server will not take it.
 - **Many events gone at once** (3 or more from a small calendar, a quarter of a bigger one, 10 in
   any case, or a whole calendar): the device keeps a copy before following the server, and offers
   to put them back. This is the guard against a box that lost data (a disk replaced without its
@@ -85,9 +102,15 @@ them, checked against the browser for twenty years).
 ## Editing without losing what other apps stored
 
 Saving writes the form into the event's own iCalendar tree and touches only what the form is about:
-title, place, notes, times, the repeat (only when it changed), and the simple alarms. Attendees,
+title, place, notes, times, the repeat (only when it changed: a rule nobody touched is written back
+exactly as it was, with its extra dates and exceptions), and the simple alarms. Attendees,
 an iPhone's structured location, other apps' X- properties, alarms the editor cannot show: all
 stay. Lines nobody changed are written back exactly as they came.
+
+An occurrence that was changed on its own opens in the editor with its own title and times and the
+repeat of its series. "This and the following events" from there gives the rest of the series what the
+form says; when only that one is changed and its series goes to another calendar, the series goes as
+it is.
 
 The box's Radicale runs with `nix/vobject-keep-values.patch`: vobject 0.9.9 cuts a property value
 that is not text at its first comma, so `geo:52.37,4.89` (an iPhone's saved place) would lose its

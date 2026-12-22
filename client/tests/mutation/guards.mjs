@@ -1035,6 +1035,14 @@ export const mutations = [
         expected: /capture: a track that reports itself muted is a fault at once/
     },
     {
+        id: 'MUT-CAPTURE-MUTED-AT-START-FORGOTTEN',
+        file: 'src/js/recorder.js',
+        from: '        AppState.captureProgress = 0;\n        AppState.captureHealth',
+        to: '        AppState.captureProgress = 0;\n        AppState.trackMuted = false;\n        AppState.captureHealth',
+        command: ['node', 'tests/unit/storage-paths.test.mjs'],
+        expected: /one that is muted before the recording starts is reported while it records/
+    },
+    {
         id: 'MUT-CAPTURE-STALL-STOPS-RECORDING',
         file: 'src/js/recorder.js',
         from: '        markAudioIncomplete(AppState.recId);',

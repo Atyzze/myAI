@@ -282,10 +282,11 @@ export function openSettings(ctx) {
         clear(host);
         if (!copies.length) return;
         host.append(section('Kept on this device',
-            h('div', { class: 'hint' }, 'When many events go from the box at once (removed on another device, or lost on the box), this device keeps a copy. Put them back, download them, or let them go.'),
+            h('div', { class: 'hint' }, 'When many events go from the box at once (removed on another device, or lost on the box), or the box does not take a change made here, this device keeps a copy. Put them back, download them, or let them go.'),
             copies.map(copy => h('div', { class: 'warn-box', 'data-kept': copy.id },
                 h('div', null, `${whenText(copy.at, ctx)}: ${copy.items.length} event${copy.items.length === 1 ? '' : 's'} `,
-                    copy.reason === 'calendar' ? `of the calendar "${copy.calendar.name}", which is no longer on the box.` : `of "${copy.calendar.name}" went from the box.`),
+                    copy.reason === 'refused' ? `changed here that the box did not take${copy.calendar.name ? `, for "${copy.calendar.name}"` : ''}.`
+                        : copy.reason === 'calendar' ? `of the calendar "${copy.calendar.name}", which is no longer on the box.` : `of "${copy.calendar.name}" went from the box.`),
                 h('div', { class: 'btn-row', style: { marginTop: '8px' } },
                     h('button', { type: 'button', class: 'btn primary', 'data-action': 'restore', onclick: async event => {
                         event.target.disabled = true;
@@ -316,7 +317,9 @@ export function openSettings(ctx) {
         list.append(problems.length
             ? h('div', { class: 'field', style: { gap: '6px' } },
                 h('span', { class: 'label' }, 'Recent sync problems'),
-                problems.map(p => h('div', { class: 'problem' }, `${whenText(p.at, ctx)}: ${p.summary ? `"${p.summary}": ` : ''}${p.message}`)))
+                problems.map(p => h('div', { class: 'problem' }, `${whenText(p.at, ctx)}: ${p.summary ? `"${p.summary}": ` : ''}${p.message}`,
+                    p.lost ? h('div', null, h('button', { type: 'button', class: 'btn quiet', 'data-action': 'other-version', style: { marginTop: '4px' },
+                        title: 'The version that was not kept, as a calendar file: importing it puts it back', onclick: () => ctx.actions.downloadLost(p) }, '⬇ The other version')) : null)))
             : h('div', { class: 'hint' }, 'No sync problems.'));
     };
 

@@ -237,6 +237,109 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(pl.ServiceUnavailable):
             dead(b"RIFF", "auto")
 
+    def test_a_file_that_brings_the_server_down_does_not_block_the_others(self):
+        self.drop("a-crasher.wav")
+        self.drop("b.wav")
+        good = self.processor(FakeVts())
+
+        def crashes(path, options, settings):
+            if "crasher" in path.name:
+                raise pl.ServiceUnavailable("transcription server unreachable", stopped=True)
+            return good(path, options, settings)
+
+        for _ in range(pl.MAX_ATTEMPTS):
+            self.assertEqual(pl.run(self.definition, self.root, processor=crashes), {"failed": 1, "waiting": 1})
+        self.assertEqual(pl.run(self.definition, self.root, processor=crashes), {"given_up": 1, "processed": 1})
+        self.assertEqual([(e["kind"], e["input"]) for e in self.events()], [("failed", "a-crasher.wav"), ("done", "b.wav")])
+
+    def test_vts_client_tells_a_crash_from_a_server_that_is_not_there(self):
+        import socket
+        import threading
+
+        answers = []        # per connection: True to answer, False to go away without a word
+        listener = socket.create_server(("127.0.0.1", 0))
+
+        def serve():
+            while True:
+                try:
+                    conn, _ = listener.accept()
+                except OSError:
+                    return
+                with conn:
+                    head = b""
+                    while b"\r\n\r\n" not in head:
+                        head += conn.recv(65536)
+                    if answers.pop(0):
+                        body = b'{"segments": [], "language": "en"}'
+                        conn.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+
+        threading.Thread(target=serve, daemon=True).start()
+        original = pl.time.sleep
+        pl.time.sleep = lambda s: None
+        try:
+            url = f"http://127.0.0.1:{listener.getsockname()[1]}/transcribe"
+            call = pl.vts_transcribe({"vts_url": url, "retries": 6})
+            answers[:] = [False, True]
+            self.assertEqual(call(b"RIFF", "auto")["language"], "en", "a server that was restarted once gets the audio again")
+            answers[:] = [False] * 7
+            with self.assertRaises(RuntimeError) as caught:
+                call(b"RIFF", "auto")
+            self.assertNotIsInstance(caught.exception, pl.ServiceUnavailable, "one that goes down on it every time is given it no longer")
+            self.assertEqual(len(answers), 7 - pl.MAX_STOPS)
+            answers[:] = [False]
+            with self.assertRaises(pl.ServiceUnavailable) as caught:
+                pl.vts_transcribe({"vts_url": url, "retries": 0})(b"RIFF", "auto")
+            self.assertTrue(caught.exception.stopped)
+        finally:
+            listener.close()
+            pl.time.sleep = original
+        with self.assertRaises(pl.ServiceUnavailable) as caught:
+            pl.vts_transcribe({"vts_url": "http://127.0.0.1:9/transcribe", "retries": 0})(b"RIFF", "auto")
+        self.assertFalse(caught.exception.stopped, "a server that is not there (yet) says nothing about the file")
+
+    def test_long_names_and_names_that_are_not_text_do_not_block_the_others(self):
+        longest = "Lezing over " + "é" * 118 + "x.mp3"            # 253 bytes: a valid name, too long to put ".json" behind
+        self.assertEqual(len(longest.encode()), 253)
+        twin = "Lezing over " + "é" * 118 + "y.mp3"
+        latin = os.fsdecode("caf\u00e9.wav".encode("latin-1"))    # as an old Windows disk or zip leaves it
+        for name in (longest, twin, latin, "zz-last.wav"):
+            self.drop(name)
+        stats = pl.run(self.definition, self.root, processor=self.processor(FakeVts()))
+        self.assertEqual(stats, {"processed": 4})
+        self.assertEqual(pl.run(self.definition, self.root, processor=self.processor(FakeVts())), {"done_before": 4})
+        done = {e["input"]: e["outputs"] for e in self.events()}
+        self.assertEqual(set(done), {longest, twin, "caf\ufffd.wav", "zz-last.wav"})
+        self.assertEqual(done["zz-last.wav"], ["zz-last.wav.txt", "zz-last.wav.srt", "zz-last.wav.json"], "an ordinary name stays as it is")
+        self.assertFalse(set(done[longest]) & set(done[twin]), "two long names keep their results apart")
+        for outputs in done.values():
+            for name in outputs:
+                self.assertTrue((self.root / "output/transcribe" / name).is_file(), name)
+        doc = json.loads((self.root / "output/transcribe" / done[longest][2]).read_text())
+        self.assertEqual(doc["source"]["path"], longest, "the result says which file it is about")
+
+    def test_a_result_that_cannot_be_written_fails_that_file_only(self):
+        self.drop("a.wav")
+        self.drop("b.wav")
+        (self.root / "output/transcribe/a.wav.txt").mkdir(parents=True)   # something in the way
+        stats = pl.run(self.definition, self.root, processor=self.processor(FakeVts()))
+        self.assertEqual(stats, {"failed": 1, "processed": 1})
+        for _ in range(pl.MAX_ATTEMPTS - 1):
+            pl.run(self.definition, self.root, processor=self.processor(FakeVts()))
+        self.assertEqual([(e["kind"], e["input"]) for e in self.events()], [("done", "b.wav"), ("failed", "a.wav")])
+        self.assertEqual(list((self.root / "output/transcribe").glob(".*.partial")), [], "no half-written files are left")
+
+    def test_a_full_disk_is_not_the_files_fault(self):
+        import errno
+        self.drop("a.wav")
+
+        def full(path, options, settings):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        for _ in range(pl.MAX_ATTEMPTS + 1):
+            with self.assertRaises(OSError):
+                pl.run(self.definition, self.root, processor=full)
+        self.assertEqual(pl.run(self.definition, self.root, processor=self.processor(FakeVts())), {"processed": 1})
+
     def test_hidden_and_unknown_files_are_ignored(self):
         self.drop(".partial-upload.wav")
         self.drop("notes.txt")
@@ -277,6 +380,38 @@ class FfmpegTests(unittest.TestCase):
             bad.write_bytes(b"not audio at all")
             with self.assertRaises(RuntimeError):
                 b"".join(pl.ffmpeg_pcm(bad))
+
+    def test_a_damaged_recording_ffmpeg_has_much_to_say_about_is_read_to_the_end(self):
+        import random
+        import subprocess
+        import threading
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "damaged.mp3"
+            subprocess.run([shutil.which("ffmpeg"), "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=900",
+                            "-ac", "1", "-b:a", "32k", str(src)], check=True)
+            data = bytearray(src.read_bytes())
+            rng = random.Random(1)
+            for i in range(4000, len(data), 157):
+                data[i] = rng.randrange(256)
+            src.write_bytes(data)
+            said = subprocess.run([shutil.which("ffmpeg"), "-nostdin", "-loglevel", "error", "-i", str(src), "-f", "null", "-"], capture_output=True)
+            self.assertGreater(len(said.stderr), 65536, "more than a pipe holds, or this tests nothing")
+            seconds = []
+            reader = threading.Thread(target=lambda: seconds.append(sum(len(b) for b in pl.ffmpeg_pcm(src)) / 2 / SR), daemon=True)
+            reader.start()
+            reader.join(120)
+            self.assertFalse(reader.is_alive(), "ffmpeg and its reader wait for each other")
+            self.assertGreater(seconds[0], 800)
+
+    def test_an_ffmpeg_that_hangs_is_given_up(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake = Path(td) / "ffmpeg"
+            fake.write_text("#!/bin/sh\nprintf 1234\nexec sleep 60\n")
+            fake.chmod(0o755)
+            start = time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, "stopped halfway"):
+                b"".join(pl.ffmpeg_pcm(Path(td) / "x.mp3", str(fake), stall_seconds=0.5))
+            self.assertLess(time.monotonic() - start, 20)
 
 
 if __name__ == "__main__":

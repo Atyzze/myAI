@@ -78,10 +78,18 @@ EMBED_DIR = ROOT / "embed"
 DEFAULT_SERVICE = os.getenv("SERVICE_NAME", "vts")
 DEFAULT_PORT = int(os.getenv("PORT", "4444"))
 DEFAULT_HOST = "127.0.0.1"
+# The exact version (commit) of the models this build installs, the same ones the myAI box fetches
+# (box/myai_probe.py). A speaker model carries code (the classes its hyperparams.yaml names, pickled
+# .ckpt files), so "whatever main is today" would let anyone who can change the repository run code
+# here. Another repository, or another version, is the operator's own choice through the environment.
+PINNED_REVISIONS = {
+    "dropbox-dash/faster-whisper-large-v3-turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+    "speechbrain/spkrec-ecapa-voxceleb": "0f99f2d0ebe89ac095bcc5903c4dd8f72b367286",
+}
 DEFAULT_MODEL_REPO = os.getenv("WHISPER_MODEL_REPO", "dropbox-dash/faster-whisper-large-v3-turbo")
-DEFAULT_MODEL_REVISION = os.getenv("WHISPER_MODEL_REVISION", "main")
+DEFAULT_MODEL_REVISION = os.getenv("WHISPER_MODEL_REVISION") or PINNED_REVISIONS.get(DEFAULT_MODEL_REPO, "main")
 DEFAULT_EMBED_REPO = os.getenv("EMBED_MODEL_REPO", "speechbrain/spkrec-ecapa-voxceleb")
-DEFAULT_EMBED_REVISION = os.getenv("EMBED_MODEL_REVISION", "main")
+DEFAULT_EMBED_REVISION = os.getenv("EMBED_MODEL_REVISION") or PINNED_REVISIONS.get(DEFAULT_EMBED_REPO, "main")
 REQUIRED_MODEL_FILES = ("config.json", "model.bin", "preprocessor_config.json", "tokenizer.json")
 MANAGED_MARKER = "# X-Managed-By: VTS-install.py"
 LEGACY_MANAGED_MARKER = "# X-Managed-By: voice-transcribe-installer"
@@ -1389,7 +1397,7 @@ def verify(name: str, port: int, *, host: str | None = None, require_service: bo
 
 AUDITABLE_SERVER_ENV_KEYS = {
     "HOST", "PORT", "DEVICE", "COMPUTE_TYPE", "CPU_THREADS", "MODEL_WORKERS",
-    "MAX_BODY_MB", "DIARIZE", "EMBED_MIN_SEC", "LOG_CLIENT_IP",
+    "MAX_BODY_MB", "MAX_REQUESTS", "DIARIZE", "EMBED_MIN_SEC", "LOG_CLIENT_IP",
     "TRUST_PROXY_HEADERS", "TLS_ENABLED", "TLS_CERT", "TLS_KEY", "RAM_TMP_DIR",
 }
 

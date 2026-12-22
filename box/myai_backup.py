@@ -5,7 +5,12 @@ No AI, no interpretation: rsync makes a dated snapshot of input/ and output/
 (and the app's manifest and pipeline definitions) on the backup target,
 hard-linking unchanged files to the previous snapshot so every snapshot is
 complete but only changes cost space. Old snapshots are pruned by age; the
-newest one is always kept.
+newest one, and the newest complete one, are always kept.
+
+A file that cannot be read does not cost the rest its backup: the snapshot is
+kept with everything else in it, holds a list of what is missing
+(INCOMPLETE.txt), and the run is reported as failed, because something is not
+backed up.
 
 The target must hold a file named .myai-backup-target. A backup disk that is
 not mounted leaves an empty mount point behind, and copying into it would fill
@@ -19,9 +24,11 @@ notifier tell someone when backups stop working.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -30,6 +37,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 MARKER = ".myai-backup-target"
+MISSING_LIST = "INCOMPLETE.txt"
 STAMP = "%Y-%m-%dT%H%M%SZ"
 WEEK = timedelta(days=7)
 
@@ -40,6 +48,25 @@ def utcnow() -> datetime:
 
 def iso(t: datetime) -> str:
     return t.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+class Incomplete(RuntimeError):
+    """A snapshot was made and kept, but not everything is in it."""
+
+
+def remove_tree(path: Path) -> None:
+    """Remove a folder with all in it, read-only folders included: a snapshot keeps the permissions
+    of what it copied, and nothing can be removed from a folder that cannot be written to. Only
+    folders are changed for it; files may be hard links into other snapshots."""
+    if not os.path.lexists(path):
+        return
+    for folder, names, _ in os.walk(path):
+        os.chmod(folder, stat.S_IRWXU)
+        for name in names:                       # before os.walk goes into them
+            inner = os.path.join(folder, name)
+            if not os.path.islink(inner):
+                os.chmod(inner, stat.S_IRWXU)
+    shutil.rmtree(path)
 
 
 class Backup:
@@ -91,20 +118,27 @@ class Backup:
                                "is the backup disk mounted?")
         host_dir = self.target / os.uname().nodename
         host_dir.mkdir(exist_ok=True)
+        for left in host_dir.glob(".*.partial"):   # by a run that was cut off
+            remove_tree(left)
         previous = self.snapshots(host_dir)
         name = self.clock().strftime(STAMP)
         partial = host_dir / f".{name}.partial"
-        shutil.rmtree(partial, ignore_errors=True)
         partial.mkdir()
         sources = [str(self.root / "input"), str(self.root / "output")]
         app = self.root / "app"
         cmd = [self.rsync, "-a", "--stats", "--exclude", ".lock", "--exclude", "*.partial"]
         if previous:
             cmd.append(f"--link-dest={previous[-1]}")
-        result = subprocess.run(cmd + sources + [str(partial) + "/"], capture_output=True, text=True)
-        if result.returncode not in (0, 24):   # 24: files vanished during the copy
-            shutil.rmtree(partial, ignore_errors=True)
+        result = subprocess.run(cmd + sources + [str(partial) + "/"], capture_output=True, text=True, errors="replace")
+        # 24: files vanished during the copy. 23: some could not be copied, all others were.
+        if result.returncode not in (0, 23, 24):
+            remove_tree(partial)
             raise RuntimeError(f"rsync failed ({result.returncode}): {result.stderr.strip()[-400:]}")
+        missing = []
+        if result.returncode == 23:
+            missing = [line for line in result.stderr.splitlines() if line.strip() and not line.startswith("rsync error:")]
+            (partial / MISSING_LIST).write_text(
+                "Not everything is in this snapshot. rsync said:\n\n" + "\n".join(missing) + "\n", encoding="utf-8")
         meta = partial / "app"
         meta.mkdir()
         for item in ("manifest.json", "pipelines"):
@@ -118,29 +152,52 @@ class Backup:
         for line in result.stdout.splitlines():
             if line.startswith("Total transferred file size"):
                 moved = line.split(":", 1)[1].strip()
-        self.prune(host_dir)
+        stuck = self.prune(host_dir)
+        if stuck:
+            self.event("failed", f"old snapshots could not be removed, so the disk will fill up: {stuck}")
+        if result.returncode == 23:
+            raise Incomplete(f"snapshot {name} was made, but {len(missing) or 'some'} file{'' if len(missing) == 1 else 's'} could not be "
+                             f"copied into it (listed in its {MISSING_LIST}); first: {missing[0][:300] if missing else 'not said'}")
         return f"snapshot {name}" + (f", {moved} copied" if moved else "")
 
-    def prune(self, host_dir: Path) -> None:
+    def prune(self, host_dir: Path) -> str:
+        """Remove the snapshots that are too old; what went wrong with it, if anything."""
         snaps = self.snapshots(host_dir)
+        complete = [s for s in snaps if not (s / MISSING_LIST).is_file()]
+        keep = {*snaps[-1:], *complete[-1:]}
         cutoff = self.clock() - timedelta(days=self.keep_days)
-        for snap in snaps[:-1]:
+        stuck = []
+        for snap in snaps:
             taken = datetime.strptime(snap.name, STAMP).replace(tzinfo=timezone.utc)
-            if taken < cutoff:
-                shutil.rmtree(snap, ignore_errors=True)
+            if snap in keep or taken >= cutoff:
+                continue
+            try:
+                remove_tree(snap)
+            except OSError as exc:
+                stuck.append(f"{snap.name} ({exc})")
+        return ", ".join(stuck)[:500]
 
     # -- one run -------------------------------------------------------------
     def run(self) -> int:
         state = self.state()
         started = time.monotonic()
+        lock = open(self.own / ".lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            print("another backup is running; leaving it to that one", flush=True)
+            return 0
         try:
             message = self.copy()
             ok = True
             self.event("done", f"{message} in {time.monotonic() - started:.0f} s")
         except Exception as exc:  # noqa: BLE001 - every failure is reported, never raised
             ok = False
-            message = f"{type(exc).__name__}: {exc}"[:500]
+            message = (str(exc) if isinstance(exc, Incomplete) else f"{type(exc).__name__}: {exc}")[:700]
             self.event("failed", message)
+        finally:
+            lock.close()
         now = self.clock()
         state["runs"] = [r for r in state.get("runs", [])
                          if datetime.fromisoformat(r["time"].replace("Z", "+00:00")) > now - 5 * WEEK]

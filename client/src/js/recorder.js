@@ -1472,6 +1472,9 @@ export async function startRecording({ live = false } = {}) {
             AppState.liveScribe = false;
         }
 
+        // Before the stream opens, not after: it says so itself when the microphone is muted from
+        // the start, and then no 'mute' event follows.
+        AppState.trackMuted = false;
         await initAudioStream();
         if (AppState.captureError) throw new Error(AppState.captureError.message || 'Audio capture failed during startup.');
         AppState.startTime = Date.now();
@@ -1479,7 +1482,6 @@ export async function startRecording({ live = false } = {}) {
         AppState.graphStartSec = AppState.audioCtx.currentTime;
         AppState.samplesSeen = 0;
         AppState.captureProgress = 0;
-        AppState.trackMuted = false;
         AppState.captureHealth = initialCaptureHealth(AppState.startTime);
         AppState.recordedBytes = 0;
         AppState.runwayAt = 0;

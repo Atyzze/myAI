@@ -138,6 +138,62 @@ export function ruleFromRepeat(repeat, startWall, { allDay, zone, floating }) {
     return rule;
 }
 
+// The repeat of a rule as the form carries it: the simple form, or the rule's own text when the
+// editor's choices cannot say it.
+function repeatFields(ruleProp, timing) {
+    if (!ruleProp || !timing) return { repeat: null, repeatCustom: null };
+    const rule = parseRecur(ruleProp.value);
+    let untilKey = null;
+    if (rule && rule.until && !timing.allDay && rule.until.utc && !timing.floating) {
+        untilKey = dateKey(utcToWall(wallNumber(rule.until), timing.zone));
+    }
+    const repeat = rule ? repeatFromRule(rule, timing.startWall, untilKey) : null;
+    return repeat ? { repeat, repeatCustom: null } : { repeat: null, repeatCustom: ruleProp.value };
+}
+
+// "Every week on Tuesday", for an event on a Tuesday, says nothing but "every week": when the event
+// goes to a Wednesday, so does its repeat.
+function repeatMovedTo(fields, fromWall, toWall) {
+    const r = fields.repeat;
+    const from = WEEKDAY_CODE[weekdayOf(fromWall)];
+    if (!r || r.freq !== 'WEEKLY' || r.byday.length !== 1 || r.byday[0] !== from) return fields;
+    return { ...fields, repeat: { ...r, byday: [WEEKDAY_CODE[weekdayOf(toWall)]] } };
+}
+
+// Whether two forms repeat the same way (however their repeat objects happen to be written).
+export function sameRepeat(a, b) {
+    const shape = form => {
+        const r = form.repeat;
+        if (!r || !r.freq) return JSON.stringify(['custom', form.repeatCustom || null]);
+        return JSON.stringify([r.freq, Number(r.interval) || 1, r.freq === 'WEEKLY' ? [...(r.byday || [])].sort() : [],
+            r.freq === 'MONTHLY' ? r.monthlyBy || 'monthday' : '', r.ends || 'never',
+            r.ends === 'until' ? r.until : '', r.ends === 'count' ? Number(r.count) : 0]);
+    };
+    return shape(a) === shape(b);
+}
+
+// Whether the person chose another repeat in the editor. Moving the event to another weekday is not
+// that, though its weekly repeat then reads differently.
+export function repeatChanged(form, originalForm) {
+    if (sameRepeat(form, originalForm)) return false;
+    return !sameRepeat(form, repeatMovedTo(originalForm, parseDateKey(originalForm.startDate), parseDateKey(form.startDate)));
+}
+
+// What the editor's choices do not show of a rule stays as it was set up: the day the week starts
+// on (WKST), and whether a month's 4th Friday is its fourth or its last.
+function carryOver(rule, oldRule, oldStart, newStart) {
+    if (!oldRule || rule.freq !== oldRule.freq) return rule;
+    const out = { ...rule };
+    if (oldRule.wkst) out.wkst = oldRule.wkst;
+    const was = oldRule.byday && oldRule.byday.length === 1 ? oldRule.byday[0] : null;
+    if (rule.freq === 'MONTHLY' && rule.byday && was && was.n) {
+        const nth = Math.ceil(newStart.day / 7);
+        if (compareWall(dateOnly(oldStart), dateOnly(newStart)) === 0) out.byday = [was];
+        else if (was.n > 0 && nth <= 4) out.byday = [{ n: nth, day: rule.byday[0].day }];
+    }
+    return out;
+}
+
 // Whether two rules repeat the same way (how often, on which days), however each is written and
 // whenever each ends: then the series' exceptions still mean what they meant.
 const DAY_ORDER = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
@@ -194,7 +250,8 @@ function simpleAlarmSeconds(valarm) {
     return parts.days * 86400 + parts.seconds;
 }
 
-// The form for one occurrence: the series' own values, or the override's for an occurrence that has one.
+// The form for one occurrence: the series' own values, or the override's for an occurrence that has
+// one. The repeat is always the series': an occurrence changed on its own is still one of them.
 export function formFromOccurrence(text, occurrence, viewerZone) {
     const series = readSeries(text);
     const vevent = occurrence && occurrence.override ? occurrence.vevent : (series.master || series.overrides[0]);
@@ -224,16 +281,10 @@ export function formFromOccurrence(text, occurrence, viewerZone) {
         form.startDate = dateKey(s); form.startTime = timeText(s);
         form.endDate = dateKey(e); form.endTime = timeText(e);
     }
-    const ruleProp = series.master && !(occurrence && occurrence.override) ? getProp(series.master, 'RRULE') : null;
-    if (ruleProp) {
-        const rule = parseRecur(ruleProp.value);
-        let untilKey = null;
-        if (rule && rule.until && !timing.allDay && rule.until.utc && !timing.floating) {
-            untilKey = dateKey(utcToWall(wallNumber(rule.until), timing.zone));
-        }
-        const repeat = rule ? repeatFromRule(rule, timing.startWall, untilKey) : null;
-        if (repeat) form.repeat = repeat;
-        else form.repeatCustom = ruleProp.value;
+    if (series.master) {
+        const seriesTiming = vevent === series.master ? timing : eventTiming(series.master, series, viewerZone);
+        const fields = repeatFields(getProp(series.master, 'RRULE'), seriesTiming);
+        Object.assign(form, vevent === series.master ? fields : repeatMovedTo(fields, seriesTiming.startWall, parseDateKey(form.startDate)));
     }
     childComponents(vevent, 'VALARM').forEach((valarm, index) => {
         const seconds = simpleAlarmSeconds(valarm);
@@ -447,10 +498,17 @@ function shiftDateProps(vevent, name, delta, timing) {
     for (const prop of getProps(vevent, name)) {
         const parsed = readDateProp(prop);
         if (!parsed) continue;
-        prop.value = parsed.values.map(v => {
+        const periodEnds = String(prop.value).split(',').map(part => part.trim().split('/')[1]);
+        const move = v => {
             const moved = v.date ? addDays(v, delta.days) : new Date(wallNumber(v) + delta.seconds * 1000);
             const w = v.date ? moved : { year: moved.getUTCFullYear(), month: moved.getUTCMonth() + 1, day: moved.getUTCDate(), hour: moved.getUTCHours(), minute: moved.getUTCMinutes(), second: moved.getUTCSeconds() };
             return formatDateValue({ ...w, date: v.date, utc: v.utc });
+        };
+        prop.value = parsed.values.map((v, i) => {
+            // An RDATE may be a period: its end moves along when it is a time, and stays a length.
+            const end = parsed.values.length === periodEnds.length && periodEnds[i];
+            const endTime = end && parseDateValue(end);
+            return end ? `${move(v)}/${endTime ? move(endTime) : end}` : move(v);
         }).join(',');
     }
     void timing;
@@ -469,14 +527,32 @@ function occurrenceIdValue(series, occurrence, viewerZone) {
     return { value, params: startProp.tzid ? { TZID: startProp.tzid } : {} };
 }
 
+// Whether two versions of an event have the same series times, so that an occurrence of the one is
+// an occurrence of the other.
+export function sameSchedule(a, b) {
+    const lines = text => {
+        const series = readSeries(text);
+        const vevent = series && (series.master || series.overrides[0]);
+        return vevent ? JSON.stringify(['DTSTART', 'RRULE', 'RDATE'].map(name => getProps(vevent, name).map(p => [p.value, paramValue(p, 'TZID') || '']))) : null;
+    };
+    const first = lines(a);
+    return first != null && first === lines(b);
+}
+
 // Saves the form into an existing event. scope 'all' changes the whole series (or the only event);
-// scope 'one' changes just this occurrence of a repeating event, through a RECURRENCE-ID override.
-export function updateEvent(text, form, { occurrence = null, scope = 'all', nowMs = Date.now(), viewerZone }) {
+// scope 'one' changes just this occurrence of a repeating event, through a RECURRENCE-ID override,
+// and is what an occurrence that has one means when no scope is given.
+export function updateEvent(text, form, { occurrence = null, scope = occurrence && occurrence.override ? 'one' : 'all', nowMs = Date.now(), viewerZone }) {
     const series = readSeries(text);
     if (!series) throw new Error('This event could not be read.');
     const vcalendar = series.vcalendar;
     let target;
-    if (occurrence && occurrence.override) {
+    if (scope === 'all' && occurrence && occurrence.override && series.master) {
+        // The whole series takes this occurrence's form, so it stops being the exception.
+        const own = findOverride(series, occurrence.recurrenceKey, viewerZone);
+        vcalendar.components = vcalendar.components.filter(c => c !== own);
+        target = series.master;
+    } else if (occurrence && occurrence.override) {
         target = occurrence.vevent && vcalendar.components.includes(occurrence.vevent)
             ? occurrence.vevent : findOverride(series, occurrence.recurrenceKey, viewerZone);
     } else if (scope === 'one' && occurrence && occurrence.recurring && series.master) {
@@ -516,19 +592,31 @@ export function updateEvent(text, form, { occurrence = null, scope = 'all', nowM
     applyTexts(target, form);
     const isMasterScope = target === series.master;
     let anchor = null;
-    if (isMasterScope && occurrence && occurrence.recurring && !occurrence.override) {
+    if (isMasterScope && occurrence && occurrence.recurring) {
         const timing = eventTiming(series.master, series, viewerZone);
-        anchor = timing.allDay ? parseDateKey(occurrence.startDate) : utcToWall(occurrence.startUtc, timing.zone);
+        if (occurrence.override) {
+            const split = splitPoint(series, occurrence, timing);
+            anchor = split.allDay ? split.date : split.wall;
+        } else anchor = timing.allDay ? parseDateKey(occurrence.startDate) : utcToWall(occurrence.startUtc, timing.zone);
     }
     const { startChanged, delta, times, before } = applyTimes(vcalendar, target, form, series, viewerZone, anchor);
 
     if (isMasterScope) {
         const oldRuleProp = getProp(target, 'RRULE');
         const oldRule = oldRuleProp ? parseRecur(oldRuleProp.value) : null;
+        // Compared with what the editor showed for this event: a rule nobody touched is written back
+        // exactly as it is, however another app put it, and what hangs on it (extra dates, removed
+        // and changed occurrences) stays. Only a new start is worked into it.
+        const shown = repeatFields(oldRuleProp, before);
+        const untouched = sameRepeat(form, shown)
+            || (startChanged && before && sameRepeat(form, repeatMovedTo(shown, before.startWall, times.start)));
         let newRuleText = null;
-        if (form.repeat && form.repeat.freq) {
-            const rule = ruleFromRepeat(form.repeat, times.start, { allDay: times.allDay, zone: times.zone, floating: times.floating });
-            newRuleText = rule ? formatRecur(rule) : null;
+        if (untouched && !startChanged) {
+            newRuleText = oldRuleProp ? oldRuleProp.value : null;
+        } else if (form.repeat && form.repeat.freq) {
+            const rule = carryOver(ruleFromRepeat(form.repeat, times.start, { allDay: times.allDay, zone: times.zone, floating: times.floating }),
+                oldRule, before ? before.startWall : times.start, times.start);
+            newRuleText = formatRecur(rule);
         } else if (form.repeatCustom) {
             newRuleText = oldRuleProp && oldRuleProp.value === form.repeatCustom ? oldRuleProp.value : form.repeatCustom;
         }
@@ -537,7 +625,7 @@ export function updateEvent(text, form, { occurrence = null, scope = 'all', nowM
             vcalendar.components = vcalendar.components.filter(c => !(c.name === 'VEVENT' && c !== target && getProp(c, 'RECURRENCE-ID')));
         };
         if (!newRuleText) {
-            if (oldRuleProp || getProps(target, 'RDATE').length) {
+            if (oldRuleProp || (startChanged && before && before.allDay !== times.allDay && getProps(target, 'RDATE').length)) {
                 removeProps(target, 'RRULE'); removeProps(target, 'RDATE');
                 dropExceptions();
             }
@@ -545,16 +633,18 @@ export function updateEvent(text, form, { occurrence = null, scope = 'all', nowM
             const newRule = parseRecur(newRuleText);
             removeProps(target, 'RRULE');
             setProp(target, 'RRULE', newRuleText, {});
-            if (!oldRule || !sameRuleShape(oldRule, newRule, times.start)) dropExceptions();
+            if (!untouched && (!oldRule || !sameRuleShape(oldRule, newRule, times.start))) dropExceptions();
         }
-        if (startChanged && getProp(target, 'RRULE')) {
+        if (startChanged && (getProp(target, 'RRULE') || getProp(target, 'RDATE'))) {
             if (delta && before) {
-                // The series moved: its exceptions move with it, as they were relative to it.
+                // The series moved: its exceptions and extra dates move with it, as they were
+                // relative to it.
                 shiftDateProps(target, 'EXDATE', delta, before);
+                shiftDateProps(target, 'RDATE', delta, before);
                 for (const ov of vcalendar.components.filter(c => c.name === 'VEVENT' && c !== target && getProp(c, 'RECURRENCE-ID'))) {
                     shiftDateProps(ov, 'RECURRENCE-ID', delta, before);
                 }
-            } else {
+            } else if (getProp(target, 'RRULE')) {
                 dropExceptions();
             }
         }
@@ -709,6 +799,9 @@ export function startSeriesFrom(text, occurrence, form, { uid = newUid(), nowMs 
     original.vcalendar.components = original.vcalendar.components.filter(c => {
         if (c.name !== 'VEVENT' || c === copy || !getProp(c, 'RECURRENCE-ID')) return true;
         const key = overrideKey(c, original, timing, viewerZone);
+        // The chosen occurrence, when it had changes of its own: they are in the form, which the
+        // whole of the rest takes now.
+        if (occurrence.override && key === split.key) return false;
         return key != null && keyAtOrAfter(key, split);
     });
     copy.props = copy.props
@@ -733,10 +826,13 @@ export function startSeriesFrom(text, occurrence, form, { uid = newUid(), nowMs 
     if (oldRule && oldRule.count != null) {
         const before = ruleInstancesBefore(oldRule, timing, split);
         const left = Math.max(1, oldRule.count - before);
+        const rest = formatRecur({ ...oldRule, count: left });
         if (form.repeat && form.repeat.ends === 'count' && Number(form.repeat.count) === oldRule.count) {
             adjusted.repeat = { ...form.repeat, count: left };
+            setProp(copy, 'RRULE', rest, {});
         } else if (!form.repeat && form.repeatCustom && form.repeatCustom === ruleProp.value) {
-            adjusted.repeatCustom = formatRecur({ ...oldRule, count: left });
+            adjusted.repeatCustom = rest;
+            setProp(copy, 'RRULE', rest, {});
         }
     }
     const copyText = serializeComponent(original.vcalendar);

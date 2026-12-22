@@ -146,13 +146,15 @@ in
     };
 
     # input/calendar belongs to the calendar server alone: not writable by the input group or the
-    # SFTP drop box (the ACLs input/ hands down are replaced), readable by the backup.
+    # SFTP drop box (the ACLs input/ hands down are replaced), readable by the backup and nobody
+    # else: pipelines read input/ through myai-reader, and calendars are none of their business. The
+    # A rule goes over what is there already, for boxes that let myai-reader in before.
     systemd.tmpfiles.rules = [
       "d ${usersDir} 0750 root radicale - -"
       "f ${usersFile} 0640 root radicale - -"
       "z ${usersFile} 0640 root radicale - -"
       "d ${storage} 0750 radicale radicale - -"
-      "a ${storage} - - - - u::rwx,g::r-x,o::---,group:myai-reader:r-x,mask::r-x,default:user::rwx,default:group::r-x,default:other::---,default:group:myai-reader:r-x,default:mask::r-x"
+      "A ${storage} - - - - u::rwX,g::r-X,o::---,group:myai-backup-reader:r-X,mask::r-X,default:user::rwx,default:group::r-x,default:other::---,default:group:myai-backup-reader:r-x,default:mask::r-x"
     ]
     ++ lib.optional (cfg.inputAccess == "group") "a+ ${cfg.root}/input - - - - user:radicale:--x";
 

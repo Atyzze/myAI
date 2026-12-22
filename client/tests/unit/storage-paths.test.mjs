@@ -722,6 +722,61 @@ const unfinishedOpus = (fields = {}) => addRecording({ format: 'opus', mime: 'au
     await clearAll();
 }
 
+{
+    // The real startRecording over stand-ins for the browser's audio: a phone whose microphone is
+    // switched off (or taken by a call) hands over a track that is muted already, and no 'mute'
+    // event ever follows.
+    const node = extra => ({ connect() {}, disconnect() {}, gain: { value: 1, setTargetAtTime() {}, setValueAtTime() {} },
+        ...Object.fromEntries(['threshold', 'knee', 'ratio', 'attack', 'release'].map(name => [name, { value: 0 }])),
+        getByteTimeDomainData() {}, getFloatTimeDomainData() {}, getByteFrequencyData() {}, frequencyBinCount: 1024, ...extra });
+    const before = { AudioContext: window.AudioContext, MediaRecorder: globalThis.MediaRecorder, devices: navigator.mediaDevices };
+    class StandInAudioContext extends EventTarget {
+        constructor() { super(); Object.assign(this, { sampleRate: 48000, state: 'running', currentTime: 0, destination: node() }); }
+        createMediaStreamSource() { return node(); }
+        createMediaStreamDestination() { return node({ stream: {} }); }
+        createGain() { return node(); }
+        createAnalyser() { return node(); }
+        createDynamicsCompressor() { return node(); }
+        async close() { this.state = 'closed'; }
+    }
+    globalThis.MediaRecorder = class extends EventTarget {
+        static isTypeSupported() { return true; }
+        constructor() { super(); this.state = 'inactive'; }
+        start() { this.state = 'recording'; }
+        give() { if (this.ondataavailable) this.ondataavailable({ data: new Blob([new Uint8Array(64)], { type: 'audio/webm' }) }); }
+        requestData() { this.give(); }
+        stop() { this.give(); this.state = 'inactive'; this.dispatchEvent(new Event('stop')); if (this.onstop) this.onstop(); }
+    };
+    window.AudioContext = StandInAudioContext;
+    const canvas = document.getElementById('visualizer');
+    const noCanvas = canvas.getContext;
+    canvas.getContext = () => new Proxy({}, { get: (drawn, key) => (key in drawn ? drawn[key] : () => {}), set: (drawn, key, value) => { drawn[key] = value; return true; } });
+    localStorage.setItem('set-recording-format', 'opus');
+    const recordWith = async muted => {
+        const track = Object.assign(new EventTarget(), { kind: 'audio', muted, readyState: 'live', stop() {}, getSettings: () => ({}) });
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+            getUserMedia: async () => ({ getAudioTracks: () => [track], getTracks: () => [track] }) } });
+        await recorder.startRecording();
+        const { recId } = recorder.AppState;
+        ok(recId != null, 'muted microphone: the recording starts');
+        for (let i = 0; i < 40 && !(await row(recId)).incompleteAudio; i++) await new Promise(r => setTimeout(r, 50));
+        const seen = { incomplete: !!(await row(recId)).incompleteAudio, alert: document.getElementById('capture-alert').textContent };
+        await recorder.stopRecording();
+        await settle();
+        return seen;
+    };
+    const muted = await recordWith(true);
+    ok(/microphone/i.test(muted.alert || ''), `muted microphone: one that is muted before the recording starts is reported while it records (${muted.alert})`);
+    ok(muted.incomplete, 'muted microphone: and the recording is marked as missing audio');
+    const open = await recordWith(false);
+    ok(!open.incomplete && !open.alert, 'muted microphone: the next recording, with the microphone on, is not');
+    canvas.getContext = noCanvas;
+    window.AudioContext = before.AudioContext;
+    globalThis.MediaRecorder = before.MediaRecorder;
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: before.devices });
+    await clearAll();
+}
+
 await clearAll();
 memoryIdb.reset();
 console.log(`✓ all ${assertions} storage-path assertions passed`);

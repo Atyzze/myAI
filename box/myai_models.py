@@ -7,8 +7,11 @@ Reads models.env (written by myai-probe at boot) and makes sure that
     <model root>/embed/            holds the speaker-embedding model (if planned),
     Ollama                         has the planned AI model pulled.
 
-Everything already present is left alone, so later boots cost nothing; a box
-that moves to a bigger GPU simply fetches the bigger rung next boot. Progress
+The plan names the exact version (commit) of each repository, and only that one
+is fetched. Everything already present is left alone, so later boots cost
+nothing; a box that moves to a bigger GPU simply fetches the bigger rung next
+boot. The speaker model is the exception: it carries code, so one of another
+version, or of a version nobody noted, is fetched again. Progress
 and the outcome go to the journal and to <state dir>/models.json, which
 `myai-status` shows. A failure exits non-zero so systemd retries it later
 (typically: no network yet on first boot).
@@ -19,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,20 +48,33 @@ def complete(folder: Path, required: tuple[str, ...]) -> bool:
     return all((folder / name).is_file() for name in required)
 
 
-def fetch_hf(repo: str, dest: Path, patterns: list[str], required: tuple[str, ...]) -> str:
-    if complete(dest, required) and (dest / "SOURCE.json").is_file():
-        return "present"
+def source_of(folder: Path) -> dict | None:
+    try:
+        source = json.loads((folder / "SOURCE.json").read_text(encoding="utf-8"))
+        return source if isinstance(source, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def fetch_hf(repo: str, revision: str, dest: Path, patterns: list[str], required: tuple[str, ...], *,
+             exact: bool = False) -> str:
+    if not re.fullmatch(r"[0-9a-f]{40}", revision or ""):
+        raise RuntimeError(f"no version (commit) given for {repo}; not downloading whatever is newest")
+    source = source_of(dest)
+    if complete(dest, required) and source is not None:
+        if not exact or (source.get("repo"), source.get("revision")) == (repo, revision):
+            return "present"
     from huggingface_hub import snapshot_download  # imported late: only needed on a fetch
 
     staging = dest.with_name(dest.name + ".partial")
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
-    print(f"downloading {repo} into {dest}", flush=True)
-    snapshot_download(repo_id=repo, local_dir=staging, allow_patterns=patterns)
+    print(f"downloading {repo}@{revision} into {dest}", flush=True)
+    snapshot_download(repo_id=repo, revision=revision, local_dir=staging, allow_patterns=patterns)
     if not complete(staging, required):
         missing = [n for n in required if not (staging / n).is_file()]
         raise RuntimeError(f"{repo} is missing {', '.join(missing)}")
-    (staging / "SOURCE.json").write_text(json.dumps({"repo": repo, "fetched": int(time.time())}) + "\n")
+    (staging / "SOURCE.json").write_text(json.dumps({"repo": repo, "revision": revision, "fetched": int(time.time())}) + "\n")
     shutil.rmtree(staging / ".cache", ignore_errors=True)
     shutil.rmtree(dest, ignore_errors=True)
     staging.rename(dest)
@@ -107,11 +124,13 @@ def main(argv: list[str] | None = None) -> int:
         args.state.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
         args.state.chmod(0o644)
 
-    jobs = [("whisper", lambda: fetch_hf(plan["WHISPER_REPO"], args.model_root / "whisper" / plan["WHISPER_NAME"],
+    jobs = [("whisper", lambda: fetch_hf(plan["WHISPER_REPO"], plan.get("WHISPER_REVISION", ""),
+                                         args.model_root / "whisper" / plan["WHISPER_NAME"],
                                          WHISPER_FILES, WHISPER_REQUIRED))]
     if plan.get("EMBED_REPO"):
-        jobs.append(("speaker embeddings", lambda: fetch_hf(plan["EMBED_REPO"], args.model_root / "embed",
-                                                            EMBED_FILES, EMBED_REQUIRED)))
+        jobs.append(("speaker embeddings", lambda: fetch_hf(plan["EMBED_REPO"], plan.get("EMBED_REVISION", ""),
+                                                            args.model_root / "embed",
+                                                            EMBED_FILES, EMBED_REQUIRED, exact=True)))
     if plan.get("LLM_MODEL"):
         jobs.append((f"AI model {plan['LLM_MODEL']}", lambda: pull_llm(plan["LLM_MODEL"], args.ollama)))
 

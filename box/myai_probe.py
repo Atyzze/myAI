@@ -88,6 +88,20 @@ WHISPER_MODELS: dict[str, tuple[str, float, float]] = {
 
 EMBED_REPO = "speechbrain/spkrec-ecapa-voxceleb"
 
+# The exact version of each repository a box downloads, as its commit. A speaker model is more than
+# numbers (its hyperparams.yaml names the Python classes to build and its .ckpt files are pickles), so
+# whoever can change the repository could run code on every box that fetched "the latest". To move to
+# a newer one, read what changed and put its commit here:
+#   git ls-remote https://huggingface.co/<repo> refs/heads/main
+MODEL_REVISIONS: dict[str, str] = {
+    "Systran/faster-whisper-tiny": "d90ca5fe260221311c53c58e660288d3deb8d356",
+    "Systran/faster-whisper-base": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+    "Systran/faster-whisper-small": "536b0662742c02347bc0e980a01041f333bce120",
+    "Systran/faster-whisper-medium": "08e178d48790749d25932bbc082711ddcfdfbc4f",
+    "dropbox-dash/faster-whisper-large-v3-turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+    EMBED_REPO: "0f99f2d0ebe89ac095bcc5903c4dd8f72b367286",
+}
+
 OS_RESERVE_GIB = 1.5          # kernel, nginx, tailscale, page cache headroom
 DIARIZATION_RAM_GIB = 1.2     # CPU torch + ECAPA
 MIN_DGPU_VRAM_GIB = 2.5       # below this a "discrete" GPU is not worth using
@@ -456,7 +470,9 @@ def env_files(p: dict, model_root: str) -> dict[str, str]:
     models = {
         "WHISPER_NAME": w["model"],
         "WHISPER_REPO": w["repo"],
+        "WHISPER_REVISION": MODEL_REVISIONS[w["repo"]],
         "EMBED_REPO": EMBED_REPO if p["diarization"] else "",
+        "EMBED_REVISION": MODEL_REVISIONS[EMBED_REPO] if p["diarization"] else "",
         "LLM_MODEL": llm["model"] if llm else "",
     }
     fmt = lambda d: "".join(f"{k}={v}\n" for k, v in d.items())

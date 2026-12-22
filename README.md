@@ -9,10 +9,10 @@ client/   the browser app (PWA): recording, live transcript, up to 4 live transl
           boxes, speaker numbers, replies through basalt, Ollama or any OpenAI-compatible AI server,
           hands-free auto-scroll of opened texts, a system log, 📑 to copy or download a recording's whole
           text for another AI, a fullscreen waveform and live transcript that turn sideways with the phone;
-          updates only on your tap. Build 148.
+          updates only on your tap. Build 149.
 calendar/ the calendar app (PWA): month, week, day and list, repeats, reminders, places,
-          the same on every device and offline; the calendar itself lives on the box (CalDAV). Build 1.
-vts/      VTS, the in-memory Whisper transcription server. Build 23.
+          the same on every device and offline; the calendar itself lives on the box (CalDAV). Build 2.
+vts/      VTS, the in-memory Whisper transcription server. Build 24.
 box/      what makes a box: hardware probe, model fetcher, pipeline runner, feeds,
           email notifier, backup loop, calendar accounts, status screen. Python standard library only.
 nix/      the NixOS module and the box definition.
@@ -138,7 +138,7 @@ services.myai.email = {
 
 ## Backups
 
-A plain rsync loop with no AI in it: dated snapshots of `input/` and `output/` (plus the app's manifest and pipeline definitions), unchanged files hard-linked to the previous snapshot, old ones pruned. The target must contain a file `.myai-backup-target`, so an unmounted backup disk is a loud failure instead of a silent copy onto the system disk. Every run is an event, and a weekly report says how many backups succeeded; with email on, you hear about it when they stop.
+A plain rsync loop with no AI in it: dated snapshots of `input/` and `output/` (plus the app's manifest and pipeline definitions), unchanged files hard-linked to the previous snapshot, old ones pruned. The target must contain a file `.myai-backup-target`, so an unmounted backup disk is a loud failure instead of a silent copy onto the system disk. A file that cannot be read does not cost the rest its backup: the snapshot is kept, lists what is missing in `INCOMPLETE.txt`, and the run counts as failed. Every run is an event, and a weekly report says how many backups succeeded; with email on, you hear about it when they stop.
 
 ```nix
 services.myai.backup.target = "/mnt/backup";   # chown myai-backup; touch .myai-backup-target
@@ -149,6 +149,7 @@ services.myai.backup.target = "/mnt/backup";   # chown myai-backup; touch .myai-
 - The app records in your browser. Audio goes to VTS, which holds it in RAM only, refuses to persist anything, and keeps it out of swap; nginx is configured so request bodies never touch disk either.
 - The only ways in are Tailscale (who may connect is your tailnet's access control) and, optionally, the local network for the apps themselves. `/output/`, `/feeds/` and SSH are tailnet only.
 - Calendars are reached only with an account's name and password, and each account sees only its own; `input/calendar/` is readable by the calendar server and the backup alone.
+- The AI model is reached at `/ai/` on the app's own address, and only for what the app asks, from the app's own pages: nobody on the network can pull, change or delete models. Models are downloaded at an exact version (`box/myai_probe.py`), and the transcription server, which runs them on what you say, can reach nothing but the box itself.
 - Pipelines, feeds, email and backups each run as their own user with their own single writable folder. That is the compartment model: an AI processor can be given exactly the inputs it needs and nothing else, and backups never involve an AI at all.
 
 ## Develop

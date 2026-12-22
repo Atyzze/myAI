@@ -162,11 +162,13 @@
       "suites": [
         "pure",
         "static-integrity",
-        "browser-lifecycle"
+        "browser-lifecycle",
+        "storage-paths"
       ],
       "mutationGuards": [
         "MUT-CAPTURE-STALL-UNNOTICED",
         "MUT-CAPTURE-MUTE-IGNORED",
+        "MUT-CAPTURE-MUTED-AT-START-FORGOTTEN",
         "MUT-CAPTURE-STALL-STOPS-RECORDING",
         "MUT-DURATION-OVERCLAIMS"
       ]

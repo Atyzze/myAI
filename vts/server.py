@@ -19,6 +19,7 @@ dumps and a reverse proxy are outside a Python process's control; install.py
 hardens the systemd service against those paths and puts temporary paths on tmpfs.
 """
 
+import asyncio
 import ipaddress
 import logging
 import os
@@ -108,6 +109,9 @@ EMBED_MIN_SEC = float(os.getenv("EMBED_MIN_SEC", "0.8"))
 # roughly 0.5 GiB of activations per 30 s of padded audio, so this caps the
 # embedding step's peak VRAM regardless of how many segments a request has.
 EMBED_BATCH_SEC = max(1.0, float(os.getenv("EMBED_BATCH_SEC", "30")))
+# Requests being worked on or waiting for the model at one time. Each holds its audio in RAM; more
+# than this are answered 503 at once, so a client waits and tries again instead of piling up here.
+MAX_REQUESTS = max(1, int(os.getenv("MAX_REQUESTS", "32")))
 
 # No file logger exists. Operational metadata is emitted to stderr; the supplied
 # systemd unit routes it to journald. Keep third-party libraries at WARNING so
@@ -182,6 +186,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
 from faster_whisper import WhisperModel
 
 
@@ -524,9 +529,17 @@ def embed_segments(audio: np.ndarray, rows: list[dict]) -> None:
                 log.warning("event=cuda_cache_release_failed error=%s", type(exc).__name__)
 
 
-def transcribe_in_memory(payload: bytearray, language: str | None) -> tuple[dict, float]:
+class Abandoned(Exception):
+    """The client went away before its answer was ready."""
+
+
+def transcribe_in_memory(payload: bytearray, language: str | None, gone: threading.Event) -> tuple[dict, float]:
+    """`gone` is set when the client has left: the model then stops after the segment it is on, so
+    work nobody will read does not keep it from the requests that wait."""
     audio = None
     try:
+        if gone.is_set():
+            raise Abandoned
         audio = _parse_pcm_wav(payload)
         duration_sec = len(audio) / SAMPLE_RATE
 
@@ -540,11 +553,14 @@ def transcribe_in_memory(payload: bytearray, language: str | None) -> tuple[dict
             vad_filter=True,
             condition_on_previous_text=False,
         )
-        rows = [
-            {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()}
-            for s in segments
-            if s.text.strip()
-        ]
+        rows = []
+        for s in segments:                       # the model works as this loop asks for more
+            if gone.is_set():
+                raise Abandoned
+            if s.text.strip():
+                rows.append({"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()})
+        if gone.is_set():
+            raise Abandoned
         embed_segments(audio, rows)
         embedded = sum(1 for row in rows if "embedding" in row)
         body = {
@@ -596,17 +612,39 @@ async def read_bounded_body(request: Request) -> bytearray:
         raise
 
 
+async def watch_client(request: Request, gone: threading.Event) -> None:
+    while not await request.is_disconnected():
+        await asyncio.sleep(0.25)
+    gone.set()
+
+
+# Only touched on the event loop, so a plain number will do.
+requests_in_progress = 0
+
 ACTIVE_TRANSPORT = "unknown"
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
-@app.middleware("http")
-async def force_no_store(request: Request, call_next):
-    response = await call_next(request)
-    for key, value in NO_STORE_HEADERS.items():
-        response.headers[key] = value
-    return response
+class ForceNoStore:
+    """Puts the no-store headers on every answer. Written against ASGI itself: behind the
+    @app.middleware("http") kind a handler cannot see that its client has gone away."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        async def send_no_store(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for key, value in NO_STORE_HEADERS.items():
+                    headers[key] = value
+            await send(message)
+
+        await self.inner(scope, receive, send_no_store if scope["type"] == "http" else send)
+
+
+app.add_middleware(ForceNoStore)
 
 
 @app.get("/healthz")
@@ -638,6 +676,22 @@ def health():
 
 @app.post("/transcribe")
 async def transcribe(request: Request):
+    global requests_in_progress
+    if requests_in_progress >= MAX_REQUESTS:
+        # The body is read and dropped piece by piece: answering before it is in would break the
+        # connection off, and the client would see a network error instead of "busy".
+        async for _ in request.stream():
+            pass
+        log.info("event=request_rejected ip=%s status=503 reason=busy", _client_ip(request))
+        raise HTTPException(503, "Busy; try again in a moment", headers={"Retry-After": "2"})
+    requests_in_progress += 1
+    try:
+        return await answer_transcribe(request)
+    finally:
+        requests_in_progress -= 1
+
+
+async def answer_transcribe(request: Request):
     started = time.monotonic()
     source_ip = _client_ip(request)
     payload = None
@@ -652,7 +706,12 @@ async def transcribe(request: Request):
         language = _language_from_request(request)
         payload = await read_bounded_body(request)
         size_bytes = len(payload)
-        body, audio_sec = await run_in_threadpool(transcribe_in_memory, payload, language)
+        gone = threading.Event()
+        watcher = asyncio.create_task(watch_client(request, gone))
+        try:
+            body, audio_sec = await run_in_threadpool(transcribe_in_memory, payload, language, gone)
+        finally:
+            watcher.cancel()
         latency_ms = round((time.monotonic() - started) * 1000)
         log.info(
             "event=transcribe ip=%s status=200 bytes=%d audio_ms=%d latency_ms=%d",
@@ -662,6 +721,11 @@ async def transcribe(request: Request):
             latency_ms,
         )
         return JSONResponse(body, headers=NO_STORE_HEADERS)
+    except Abandoned:
+        latency_ms = round((time.monotonic() - started) * 1000)
+        log.info("event=transcribe_abandoned ip=%s status=499 bytes=%d latency_ms=%d", source_ip, size_bytes, latency_ms)
+        # Nobody is there to read it; 499 is what nginx logs for the same thing.
+        return JSONResponse({"detail": "The client went away"}, status_code=499, headers=NO_STORE_HEADERS)
     except HTTPException as exc:
         latency_ms = round((time.monotonic() - started) * 1000)
         log.info(
