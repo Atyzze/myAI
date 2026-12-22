@@ -269,6 +269,8 @@ in
       myai-input = { };
       myai-output = { };
       myai-reader = { };
+      # Reads everything in input/, the calendars too; only the backup is in it.
+      myai-backup-reader = { };
       myai-update = { };
     };
     users.users =
@@ -303,7 +305,10 @@ in
         myai-backup = {
           isSystemUser = true;
           group = "myai-output";
-          extraGroups = [ "myai-reader" ];
+          extraGroups = [
+            "myai-reader"
+            "myai-backup-reader"
+          ];
         };
       }
       // optionalAttrs cfg.dropUser.enable {
