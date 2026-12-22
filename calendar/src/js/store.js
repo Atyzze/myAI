@@ -16,10 +16,10 @@ function mergeOp(existing, op) {
     if (existing.type === 'put' && op.type === 'delete') {
         // Never sent: nothing to delete on the server. Being sent right now: the delete follows it.
         if (!existing.baseEtag && !existing.sent && !existing.sending) return null;
-        return { ...existing, type: 'delete', data: null, editedAt: op.editedAt, rev: (existing.rev || 0) + 1 };
+        return { ...existing, type: 'delete', data: op.data || existing.data, after: op.after || null, editedAt: op.editedAt, rev: (existing.rev || 0) + 1 };
     }
     if (existing.type === 'delete' && op.type === 'put') {
-        return { ...existing, type: 'put', data: op.data, calendar: op.calendar, editedAt: op.editedAt, rev: (existing.rev || 0) + 1 };
+        return { ...existing, type: 'put', data: op.data, after: null, calendar: op.calendar, editedAt: op.editedAt, rev: (existing.rev || 0) + 1 };
     }
     return { ...existing, editedAt: op.editedAt, rev: (existing.rev || 0) + 1 };
 }
@@ -61,7 +61,9 @@ export class MemoryStore {
         return added;
     }
     async updateOp(op) { if (this.outbox.has(op.id)) this.outbox.set(op.id, { ...op }); }
-    async markSending(id) { const op = this.outbox.get(id); if (op) this.outbox.set(id, { ...op, sending: true }); }
+    // `mark` names the version being sent (sync.js versionMark), to know it again if it arrives and
+    // the answer does not.
+    async markSending(id, mark = null) { const op = this.outbox.get(id); if (op) this.outbox.set(id, { ...op, sending: true, sentMark: mark }); }
     // The server took op at revision `rev`. Unless it was changed again meanwhile, it is done;
     // if it was, it stays, now based on the version the server just stored.
     async completeOp(id, rev, etag) {
@@ -195,12 +197,12 @@ export class IdbStore {
         return result;
     }
     async updateOp(op) { await this.tx(['outbox'], 'readwrite', tx => { tx.objectStore('outbox').put(op); }); }
-    async markSending(id) {
+    async markSending(id, mark = null) {
         const db = await this.open();
         const tx = db.transaction('outbox', 'readwrite');
         const store = tx.objectStore('outbox');
         const current = await promisify(store.get(id));
-        if (current) store.put({ ...current, sending: true });
+        if (current) store.put({ ...current, sending: true, sentMark: mark });
         await done(tx);
     }
     async completeOp(id, rev, etag) {

@@ -274,6 +274,105 @@ try {
     await laptop.waitFor("document.querySelector('#view').textContent.includes('From the other tab')", { what: 'the first tab to show it' });
     ok(true, 'an event added in one tab shows in the other without reloading');
 
+    // ---- one occurrence that was changed on its own, then "this and following" from it ------------------------------------------------
+    // (In a time of its own, away from the events the rest of this journey counts.)
+    const stampIn = (days, time) => `${ymd(days).replace(/-/g, '')}T${time}00`;
+    const inZone = (name, days, time) => `${name};TZID=${ZONE}:${stampIn(days, time)}`;
+    await dav.put(`${personal}standup.ics`, ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Google Inc//Google Calendar 70.9054//EN',
+        'BEGIN:VEVENT', 'UID:standup', `DTSTAMP:${stamp(new Date())}`, inZone('DTSTART', 1, '0900'), inZone('DTEND', 1, '0930'),
+        'RRULE:FREQ=DAILY;COUNT=10', 'SUMMARY:Standup', 'END:VEVENT',
+        'BEGIN:VEVENT', 'UID:standup', `DTSTAMP:${stamp(new Date())}`, inZone('RECURRENCE-ID', 3, '0900'), inZone('DTSTART', 3, '1400'), inZone('DTEND', 3, '1430'),
+        'SUMMARY:Standup in the afternoon', 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n'), { create: true });
+    await laptop.front();
+    eq(await syncNow(laptop), 'ok', 'a series with one changed occurrence arrives from another app');
+    await laptop.click('.view-switch button[data-view="list"]');
+    const titles = word => laptop.evaluate(`[...document.querySelectorAll('#view .item')].map(e => e.textContent).filter(t => t.includes(${JSON.stringify(word)})).length`);
+    const openItem = async word => {
+        await laptop.waitFor(`[...document.querySelectorAll('#view .item')].some(e => e.textContent.includes(${JSON.stringify(word)}))`, { what: `"${word}" in the list` });
+        await laptop.evaluate(`[...document.querySelectorAll('#view .item')].find(e => e.textContent.includes(${JSON.stringify(word)})).click()`);
+        await laptop.waitFor("document.getElementById('detailsOverlay').classList.contains('open')", { what: 'its details' });
+        await laptop.click('#detailsPanel [data-action="edit"]');
+        await laptop.waitFor("document.getElementById('editorOverlay').classList.contains('open')", { what: 'the editor' });
+    };
+    const answer = async choice => {
+        await laptop.click('#ed-save');
+        await laptop.waitFor("document.getElementById('scopeOverlay').classList.contains('open')", { what: 'the question which to change' });
+        const offered = await laptop.evaluate("[...document.querySelectorAll('#scopePanel [data-choice]')].map(b => b.dataset.choice)");
+        await laptop.click(`#scopePanel [data-choice="${choice}"]`);
+        await laptop.waitFor("!document.getElementById('editorOverlay').classList.contains('open')", { what: 'the editor to close' });
+        return offered;
+    };
+    await laptop.waitFor("[...document.querySelectorAll('#view .item')].filter(e => e.textContent.includes('Standup')).length === 10", { what: 'ten standups' });
+    await openItem('Standup in the afternoon');
+    eq(await laptop.evaluate("(s => s.options[s.selectedIndex].text)(document.getElementById('ed-repeat'))"), 'Every day', 'its editor says how the series repeats');
+    await laptop.fill('#ed-summary', 'Standup at two');
+    await answer('following');
+    await laptop.waitFor("[...document.querySelectorAll('#view .item')].filter(e => e.textContent.includes('Standup at two')).length === 8", { what: 'eight renamed standups' });
+    eq([await titles('Standup'), await titles('14:00')], [10, 8], 'changed with "this and following", the rest of the series is all still there, at the new time');
+
+    // ---- a weekly event moved to another weekday, once -------------------------------------------------------------------------------
+    await newEvent(laptop, { title: 'Choir', date: ymd(2), start: '20:00', end: '21:00', repeat: 'weekly', count: 3 });
+    await openItem('Choir');
+    await laptop.fill('#ed-start-date', ymd(3));
+    ok((await answer('one')).includes('one'), 'moving a weekly event to another weekday can be done for only this one');
+    await laptop.waitFor("[...document.querySelectorAll('#view .item')].filter(e => e.textContent.includes('Choir')).length === 3", { what: 'three times choir' });
+
+    // ---- the editor open while the event changes on another device ----------------------------------------------------------------------
+    eq(await syncNow(laptop), 'ok', 'all is sent');
+    await newEvent(laptop, { title: 'Parents evening', date: ymd(6), start: '19:00', end: '20:00' });
+    eq(await syncNow(laptop), 'ok', 'a new event is sent');
+    await openItem('Parents evening');
+    const listed = await dav.multiget(personal, (await dav.listEtags(personal)).map(x => x.href));
+    const parents = listed.find(item => /SUMMARY:Parents evening/.test(item.data));
+    const later = new Date(Date.now() + 1000);
+    await dav.put(parents.href, parents.data.replace('SUMMARY:Parents evening', 'SUMMARY:Parents evening\r\nLOCATION:Room 12')
+        .replace(/LAST-MODIFIED:\S+/, `LAST-MODIFIED:${stamp(later)}`).replace(/SEQUENCE:\d+/, 'SEQUENCE:7'), { etag: parents.etag });
+    await laptop.evaluate("document.getElementById('sync-now').click()");
+    await laptop.waitFor("document.querySelector('#view').textContent.includes('Room 12')", { what: 'the change from the other device, behind the editor' });
+    await laptop.fill('#ed-summary', 'Parents evening (school)');
+    await laptop.click('#ed-save');
+    await laptop.waitFor("!document.getElementById('editorOverlay').classList.contains('open')", { what: 'the editor to close' });
+    eq(await syncNow(laptop), 'ok', 'saving it goes through');
+    await laptop.click('#settingsBtn');
+    const noted = await laptop.waitFor("[...document.querySelectorAll('#st-problems .problem')].map(p => p.textContent).find(t => t.includes('Parents evening'))", { what: 'the note about it' });
+    ok(/Changed elsewhere while it was open here/.test(noted), `a change made elsewhere while the editor was open is listed, not overwritten unseen (${noted.slice(0, 110)})`);
+    await laptop.evaluate("document.getElementById('st-problems').scrollIntoView()");
+    await laptop.screenshot(path.join(shots, 'laptop-sync-problem.png'));
+    await laptop.click('#st-problems [data-action="other-version"]');
+    let otherVersion = null;
+    for (let i = 0; i < 50 && !otherVersion; i++) {
+        const file = fs.readdirSync(downloads).find(f => /other version/.test(f) && f.endsWith('.ics'));
+        if (file) otherVersion = fs.readFileSync(path.join(downloads, file), 'utf8');
+        else await sleep(100);
+    }
+    ok(otherVersion && /LOCATION:Room 12/.test(otherVersion), 'and the version that was not kept can be downloaded from there');
+    await laptop.click('[data-close="settingsOverlay"]');
+
+    // ---- an event written for a calendar that is removed on another device before it is sent ----------------------------------------------
+    const home = (await dav.discover()).home;
+    await dav.mkcalendar(`${home}trip/`, { name: 'Trip', color: '#2196f3' });
+    eq(await syncNow(laptop), 'ok', 'a second calendar arrives');
+    dev.offline.dav = true;
+    await laptop.click('#newEventBtn');
+    await laptop.waitFor("document.getElementById('editorOverlay').classList.contains('open')", { what: 'the editor' });
+    await laptop.fill('#ed-summary', 'Ferry at six');
+    await laptop.fill('#ed-calendar', `${home}trip/`);
+    await laptop.click('#ed-save');
+    await laptop.waitFor("!document.getElementById('editorOverlay').classList.contains('open')", { what: 'the editor to close' });
+    await new DavClient({ base: dev.radicale.base, authorization: basicAuth('alice', 'alice-secret-1') }).removeCollection(`${home}trip/`.replace(/^\/dav/, ''));
+    dev.offline.dav = false;
+    eq(await syncNow(laptop), 'ok', 'the calendar goes from the laptop too');
+    const kept = await laptop.waitFor("!document.getElementById('notice').hidden && document.getElementById('notice').textContent", { what: 'the notice' });
+    ok(/did not take 1 event changed on this device in "Trip"/.test(kept), `the event that had not been sent is not lost: the laptop kept it and says so (${kept.slice(0, 110)})`);
+    await laptop.screenshot(path.join(shots, 'laptop-refused.png'));
+    await laptop.click('#notice button', 'Look at the copy');
+    await laptop.waitFor("document.querySelector('[data-kept] [data-action=\"restore\"]')", { what: 'the kept copy in settings' });
+    await laptop.click('[data-kept] [data-action="restore"]');
+    await laptop.waitFor("!document.querySelector('[data-kept]')", { what: 'the copy to be used', timeoutMs: 15000 });
+    await laptop.click('[data-close="settingsOverlay"]');
+    await syncNow(laptop);
+    ok((await serverSummaries()).includes('Ferry at six'), 'put back, it is on the box');
+
     // ---- the views, for the eye --------------------------------------------------------------------------------------------------------
     await laptop.click('.view-switch button[data-view="week"]');
     await sleep(400);

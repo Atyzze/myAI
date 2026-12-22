@@ -27,6 +27,24 @@ export function basicAuth(user, password) {
     return `Basic ${btoa(binary)}`;
 }
 
+// Requests whose outcome is the status alone: the change is made (or refused) whatever becomes of
+// the rest of the answer.
+const STATUS_ONLY = new Set(['PUT', 'DELETE', 'MKCALENDAR', 'PROPPATCH']);
+
+// The whole body, telling `onData` as each piece of it arrives.
+async function readBody(response, onData) {
+    const reader = response.body && typeof response.body.getReader === 'function' ? response.body.getReader() : null;
+    if (!reader) return response.text();
+    const decoder = new TextDecoder();
+    let text = '';
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return text + decoder.decode();
+        onData();
+        text += decoder.decode(value, { stream: true });
+    }
+}
+
 const XML_HEAD = '<?xml version="1.0" encoding="utf-8"?>';
 
 function kindForStatus(status) {
@@ -58,26 +76,35 @@ export class DavClient {
     async request(method, href, { body = null, headers = {}, depth = null, timeoutMs = this.timeoutMs, signal = null } = {}) {
         const url = new URL(href, this.base).href;
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        // How long nothing may arrive, not how long the whole answer may take: a big calendar over a
+        // slow connection is fine, one that stops halfway is not.
+        let timer = setTimeout(() => controller.abort(), timeoutMs);
+        const stillComing = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), timeoutMs); };
         const onAbort = () => controller.abort();
         if (signal) signal.addEventListener('abort', onAbort, { once: true });
         const allHeaders = { ...headers };
         if (this.authorization) allHeaders.Authorization = this.authorization;
         if (depth != null) allHeaders.Depth = String(depth);
         if (body != null && !allHeaders['Content-Type']) allHeaders['Content-Type'] = 'application/xml; charset=utf-8';
-        let response;
+        let response = null;
+        let text = '';
         try {
             // credentials 'omit': the Authorization header is the app's own, so a refused password
             // comes back to the app as a 401 instead of the browser popping up its own login box.
             response = await this.fetchFn(url, { method, headers: allHeaders, body, signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'follow' });
+            // An answer that breaks off is no answer. Taken as an empty one, a listing would read as
+            // "nothing there any more" and this device would let go of every event in it.
+            text = await readBody(response, stillComing);
         } catch (err) {
-            if (signal && signal.aborted) throw new DavError('Cancelled', { kind: 'cancelled' });
-            throw new DavError(controller.signal.aborted ? 'The calendar server did not answer in time.' : 'The calendar server cannot be reached.', { kind: 'offline' });
+            if (!(response && (STATUS_ONLY.has(method) || response.status === 401))) {
+                if (signal && signal.aborted) throw new DavError('Cancelled', { kind: 'cancelled' });
+                throw new DavError(controller.signal.aborted ? 'The calendar server did not answer in time.'
+                    : response ? 'The connection broke off while the calendar server was answering.' : 'The calendar server cannot be reached.', { kind: 'offline' });
+            }
         } finally {
             clearTimeout(timer);
             if (signal) signal.removeEventListener('abort', onAbort);
         }
-        const text = await response.text().catch(() => '');
         const result = { status: response.status, headers: response.headers, text, url: response.url || url };
         if (response.status === 401) throw new DavError('The user name or password was not accepted.', { status: 401, kind: 'auth' });
         return result;
@@ -91,7 +118,11 @@ export class DavClient {
 
     parseMultistatus(text) {
         const doc = parseXml(text);
-        if (!doc || doc.ns !== NS.D || doc.local !== 'multistatus') return { responses: [], syncToken: null };
+        // Half a list is not a shorter list: what it leaves out is not gone.
+        const whole = /<\/(?:[\w.-]+:)?multistatus\s*>|<(?:[\w.-]+:)?multistatus\b[^>]*\/>/.test(text);
+        if (!whole || !doc || doc.ns !== NS.D || doc.local !== 'multistatus') {
+            throw new DavError('The calendar server gave an incomplete answer.', { status: 207, kind: 'server' });
+        }
         const responses = children(doc, NS.D, 'response').map(response => {
             const href = this.path(textOf(child(response, NS.D, 'href')));
             const status = statusCode(textOf(child(response, NS.D, 'status')));

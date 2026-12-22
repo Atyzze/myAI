@@ -9,7 +9,7 @@ import { EventIndex } from './event-index.js';
 import { deviceZoneId, ianaZone, utcToWall } from './tz.js';
 import { dateKey, parseDateKey, addDays } from './wall.js';
 import { blankForm, createEvent, updateEvent, removeOccurrence, formFromOccurrence, formForCopy,
-         endSeriesBefore, startSeriesFrom } from './event-model.js';
+         endSeriesBefore, startSeriesFrom, sameSchedule, repeatChanged } from './event-model.js';
 import { splitCalendarFile, exportCalendar } from './transfer.js';
 import { normalizePrefs, effectiveWeekStart, effectiveClock, pickDefaultCalendar, VIEWS } from './prefs-core.js';
 import { viewRange, stepFocus, rangeBounds, occurrencesByDay, matchesSearch } from './views-core.js';
@@ -249,10 +249,15 @@ async function paintNotice() {
     clear(notice);
     notice.className = '';
     if (newest && newest.id !== seen) {
-        const what = newest.reason === 'calendar'
-            ? `The calendar "${newest.calendar.name}" (${newest.items.length} events) is no longer on the box.`
-            : `${newest.items.length} events of "${newest.calendar.name}" went from the box at once.`;
-        notice.append(what, ' If that was not meant (the box lost them), this device kept a copy to put back. ',
+        const refused = newest.reason === 'refused';
+        const count = `${newest.items.length} event${newest.items.length === 1 ? '' : 's'}`;
+        const what = refused
+            ? `The box did not take ${count} changed on this device${newest.calendar.name ? ` in "${newest.calendar.name}"` : ''}.`
+            : newest.reason === 'calendar'
+                ? `The calendar "${newest.calendar.name}" (${count}) is no longer on the box.`
+                : `${count} of "${newest.calendar.name}" went from the box at once.`;
+        notice.append(what, refused ? ' This device kept what you wrote, to put back or download. '
+            : ' If that was not meant (the box lost them), this device kept a copy to put back. ',
             h('div', { class: 'btn-row', style: { marginTop: '8px' } },
                 h('button', { type: 'button', class: 'btn primary', onclick: async () => {
                     await store.setMeta('keptSeen', newest.id);
@@ -264,7 +269,7 @@ async function paintNotice() {
                     await state.engine.discardCopy(newest.id);
                     await store.setMeta('keptSeen', newest.id);
                     paintNotice();
-                } }, 'It was meant: let them go')));
+                } }, refused ? 'Let it go' : 'It was meant: let them go')));
         notice.hidden = false;
         return;
     }
@@ -284,6 +289,11 @@ async function restoreCopy(copy) {
     await paintNotice();
     scheduleSync(300);
     return result;
+}
+
+// The version of an event that was overwritten, from the list of sync problems.
+function downloadLost(problem) {
+    downloadText(fileName(`${problem.summary || 'event'} (other version)`), exportCalendar([problem.lost], { name: problem.summary || 'Event' }));
 }
 
 function downloadCopy(copy) {
@@ -389,7 +399,7 @@ function appContext() {
             importFile, exportCalendar: exportOne, exportAll,
             syncNow: async (options = {}) => { await runSync({ ...options, wait: true }); },
             signOut, enableNotifications,
-            restoreCopy, downloadCopy,
+            restoreCopy, downloadCopy, downloadLost,
             discardCopy: async id => { await state.engine.discardCopy(id); await paintNotice(); }
         }
     };
@@ -459,16 +469,12 @@ async function askScope({ title, override, allowAll = true, allowOne = true }) {
     return askChoice({ title, choices });
 }
 
-// Whether two forms repeat the same way (however their repeat objects happen to be written).
-function sameRepeat(a, b) {
-    const shape = form => {
-        const r = form.repeat;
-        if (!r || !r.freq) return JSON.stringify(['custom', form.repeatCustom || null]);
-        return JSON.stringify([r.freq, Number(r.interval) || 1, r.freq === 'WEEKLY' ? [...(r.byday || [])].sort() : [],
-            r.freq === 'MONTHLY' ? r.monthlyBy || 'monthday' : '', r.ends || 'never',
-            r.ends === 'until' ? r.until : '', r.ends === 'count' ? Number(r.count) : 0]);
-    };
-    return shape(a) === shape(b);
+// The event a change is written onto: what is here now, when a sync brought a newer version while
+// the panel was open, so what else changed in it stays. If its series runs at other times by now, the
+// occurrence that was opened may not be in it any more, and the version it came from is used.
+function currentOf(record) {
+    const now = index.get(record.href);
+    return now && sameSchedule(record.data, now.data) ? now : record;
 }
 
 async function saveFromEditor(spec) {
@@ -484,22 +490,26 @@ async function saveFromEditor(spec) {
         return true;
     }
     const recurring = !!(occurrence && occurrence.recurring);
-    const repeatChanged = !sameRepeat(form, originalForm);
+    const newRepeat = repeatChanged(form, originalForm);
     const moving = calendar !== record.calendar;
     let scope = 'all';
     if (recurring && !moving) {
         scope = await askScope({
             title: 'Change a repeating event',
             override: occurrence.override,
-            allowOne: !repeatChanged
+            allowOne: !newRepeat
         });
         if (!scope) return false;
+    } else if (recurring && occurrence.override && !newRepeat) {
+        // The series goes to the other calendar whole; what was changed is about this one of it.
+        scope = 'one';
     }
+    const data = currentOf(record).data;
     if (scope === 'following') {
-        const before = endSeriesBefore(record.data, occurrence, { viewerZone: zone });
+        const before = endSeriesBefore(data, occurrence, { viewerZone: zone });
         if (before.text) {
-            const rest = startSeriesFrom(record.data, occurrence, form, { viewerZone: zone });
-            await state.engine.saveEvent({ href: record.href, calendar: record.calendar, data: before.text });
+            const rest = startSeriesFrom(data, occurrence, form, { viewerZone: zone });
+            await state.engine.saveEvent({ href: record.href, calendar: record.calendar, data: before.text, base: record });
             await state.engine.saveEvent({ calendar: record.calendar, data: rest.text, uid: rest.uid });
             savedToast('Saved');
             scheduleSync(300);
@@ -507,17 +517,12 @@ async function saveFromEditor(spec) {
         }
         scope = 'all';
     }
-    if (scope === 'one') {
-        const text = updateEvent(record.data, form, { occurrence, scope: 'one', viewerZone: zone });
-        await state.engine.saveEvent({ href: record.href, calendar: record.calendar, data: text });
+    const text = updateEvent(data, form, { occurrence, scope, viewerZone: zone });
+    if (moving) {
+        const series = index.series(record.href);
+        await state.engine.moveEvent(record.href, calendar, text, series ? series.uid : null, { base: record });
     } else {
-        const text = updateEvent(record.data, form, { occurrence: occurrence && !occurrence.override ? occurrence : null, scope: 'all', viewerZone: zone });
-        if (moving) {
-            const series = index.series(record.href);
-            await state.engine.moveEvent(record.href, calendar, text, series ? series.uid : null);
-        } else {
-            await state.engine.saveEvent({ href: record.href, calendar: record.calendar, data: text });
-        }
+        await state.engine.saveEvent({ href: record.href, calendar: record.calendar, data: text, base: record });
     }
     savedToast('Saved');
     scheduleSync(300);
@@ -529,6 +534,7 @@ async function removeWithChoice(occ) {
     if (!record) return true;
     const zone = state.zone;
     const title = occ.summary || '(No title)';
+    let current = record;
     let message;
     if (occ.recurring) {
         const scope = await askChoice({
@@ -542,15 +548,16 @@ async function removeWithChoice(occ) {
             ]
         });
         if (!scope) return false;
+        current = currentOf(record);
         if (scope === 'all') {
-            await state.engine.deleteEvent(record.href);
+            await state.engine.deleteEvent(record.href, { base: record });
             message = `Deleted "${title}" and all its repeats`;
         } else {
             const text = scope === 'one'
-                ? removeOccurrence(record.data, occ, { viewerZone: zone })
-                : endSeriesBefore(record.data, occ, { viewerZone: zone }).text;
-            if (text) await state.engine.saveEvent({ href: record.href, calendar: record.calendar, data: text });
-            else await state.engine.deleteEvent(record.href);
+                ? removeOccurrence(current.data, occ, { viewerZone: zone })
+                : endSeriesBefore(current.data, occ, { viewerZone: zone }).text;
+            if (text) await state.engine.saveEvent({ href: record.href, calendar: record.calendar, data: text, base: record });
+            else await state.engine.deleteEvent(record.href, { base: record });
             message = scope === 'one' ? `Deleted "${title}" on ${dayMedium(occ.allDay ? occ.startDate : dateKey(utcToWall(occ.startUtc, zone)))}` : `Deleted "${title}" from this one on`;
         }
     } else {
@@ -561,7 +568,7 @@ async function removeWithChoice(occ) {
     toast(message, {
         timeoutMs: 8000,
         actions: [{ label: 'Undo', run: async () => {
-            await state.engine.saveEvent({ href: record.href, calendar: record.calendar, data: record.data });
+            await state.engine.saveEvent({ href: record.href, calendar: record.calendar, data: current.data });
             toast('Put back.', { timeoutMs: 2500 });
             scheduleSync(300);
         } }]
